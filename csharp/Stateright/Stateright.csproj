@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <TargetFramework>net$(BundledNETCoreAppTargetFrameworkVersion)</TargetFramework>
     <AssemblyName>Anrgusc.Stateright</AssemblyName>
     <RootNamespace>Anrgusc.Stateright</RootNamespace>
     <PackageId>Anrgusc.Stateright</PackageId>

@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
-    <!-- Target the framework bundled with the installed SDK, so that no targeting pack is restored from NuGet. -->
-    <TargetFramework>net$(BundledNETCoreAppTargetFrameworkVersion)</TargetFramework>
+    <!-- Each project file targets the framework bundled with the installed SDK, so that no targeting pack is restored from NuGet. -->
+    <!-- TargetFramework is set there and not here: the .NET 8 SDK reads this file before it defines the bundled version. -->
     <!-- Keep the sources within C# 12 so that the .NET 8 SDK and later can compile them. -->
     <LangVersion>12.0</LangVersion>
     <Nullable>enable</Nullable>

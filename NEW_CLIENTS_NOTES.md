@@ -73,24 +73,43 @@ The `check` job of `.github/workflows/ci.yml` was run on the first commit of thi
 
 This was the second attempt. The first stopped at `mvn -f java/pom.xml install`, where Maven Central answered HTTP 429, before the benchmark, documentation and package steps. Both attempts ran the same commit.
 
+### On runners after the parity work
+
+`ci.yml` and `platforms.yml` were each run once in the fork on the parity commit, `651fa58`. All four jobs stopped at their first C# build, so nothing after that build has run on a runner.
+
+| Job | Passed before the stop | Stopped at |
+|---|---|---|
+| `check` on `ubuntu-24.04` | Toolchain setup, the `check` target and the examples of the six original clients. | `dotnet build csharp/Channel` in `make ci`. |
+| `engines` on `ubuntu-24.04`, `macos-15` and `windows-2025` | Both engines, the C, C++ and Go labs, `mvn -f java/pom.xml install`, and compiling the Java and Kotlin labs. | `dotnet build csharp/Lab` in `tools/distribute.py`. |
+
+The error was `MSB3644`: no reference assemblies for `.NETFramework,Version=v0.0`. `csharp/Directory.Build.props` set `TargetFramework` to `net$(BundledNETCoreAppTargetFrameworkVersion)`. The .NET 8 SDK defines that property in `Microsoft.NET.Sdk.DefaultItems.props`, which it reads after `Directory.Build.props`, so the value was `net`. SDK 11 defines it before that file is read, which is why the Mac built. The first runner job used the image's default SDK, whose version its log does not show. Each project file now sets `TargetFramework` itself, where the property is defined under both SDKs.
+
+The fix was checked on the Mac with SDK 11.0.101: `make unit conformance lessons` from a clean C# build, and the C# lines of `tests/install.sh`. For the .NET 8 SDK it rests on reading that SDK's sources. It has not run on a runner.
+
+The run did show three things:
+
+- `actions/setup-dotnet@v6` installed SDK 8.0.428, and the `global.json` step selected it, on all three systems.
+- kotlinc was 2.4.21 on `ubuntu-24.04` and 2.5.0 on `macos-15` and `windows-2025`.
+- The Kotlin lab compiled through the argument file on all three systems, Windows included. It did not get to run.
+
 ## What was not run
 
-Nothing below has run since the parity work. All of it needs a hosted runner or a download.
+Nothing below has run to the end since the parity work. All of it needs a hosted runner or a download.
 
 | Item | Reason |
 |---|---|
-| The edited `ci.yml` and `platforms.yml` | The fork's workflows are disabled. `actions/setup-dotnet@v6` and the `global.json` step are untested. |
-| C# under the .NET 8 SDK | The Mac has SDK 11.0.101 only. CI now selects 8.0 for builds at the repository root. The sources hold to C# 12, which the compiler enforces. The framework calls were checked against .NET 8 by reading, not by a compiler. |
+| The edited `ci.yml` and `platforms.yml` past the first C# build | The run above stopped there. The steps before it passed, `actions/setup-dotnet@v6` and the `global.json` step included. |
+| C# under the .NET 8 SDK | The Mac has SDK 11.0.101 only. The runner builds under 8.0 failed on the target framework before compiling any source, and the fix has not run under 8.0. The sources hold to C# 12, which the compiler enforces. The framework calls were checked against .NET 8 by reading, not by a compiler. |
 | `mvn -f kotlin/pom.xml install` | `kotlin-maven-plugin` is not in the local Maven cache and nothing was downloaded. CI now runs it, and `tests/install.sh` and `tools/packages.sh` depend on its output. The POM names Kotlin 2.5.0. The `ubuntu-24.04` image listed kotlinc 2.4.21 on 2026-12-18, so the smoke test there compiles the channel with an older compiler than the one that built the jar. |
 | Markdown rendering and `tests/site.py` | Markdown and Playwright are not installed on the Mac. |
-| The new clients on macOS and Windows runners | `platforms.yml` now builds them there, but has not run. On Windows `kotlinc` is a batch file, and `cmd.exe` splits bare arguments at `=` and `;`. `tools/distribute.py` therefore passes the compiler options in an argument file. That path ran on the Mac only. |
+| The new clients on macOS and Windows runners | `platforms.yml` builds them there. On Windows `kotlinc` is a batch file, and `cmd.exe` splits bare arguments at `=` and `;`. `tools/distribute.py` therefore passes the compiler options in an argument file. The Kotlin lab compiled that way on all three runners. No new lab driver has run on a runner, and the C# and Swift labs have not been built on one. |
 | The Swift lab on Linux | It needs the zlib headers. The existing C lab needs them too, and both workflows already provide them. |
 | `make scale`, `make benchmark` | They need Linux procfs. `benchmarks/scale.py` picks up the new drivers from `tests/labs.py`. |
 | `make check`, `make sanitize`, `make randomized`, `make tlc` | Not rerun. The parity work does not touch what they cover. They passed in the runner job above. |
 
 ## Remaining
 
-1. **A CI run on the branch.** Run `ci.yml` and `platforms.yml` once in the fork and fix what they show. The items in the table above are the likely places.
+1. **A passing CI run on the branch.** The one run so far stopped at the C# target framework. Run `ci.yml` and `platforms.yml` again in the fork with that fix and fix what they show next. The items in the table above are the likely places.
 2. **Target framework.** The C# projects target the framework bundled with the SDK that builds them. With the CI change, `tools/packages.sh` builds the package with the .NET 8 SDK, so it targets `net8.0`. `tests/install.sh` runs outside the checkout, where `global.json` does not apply, so it packs and consumes with the newest SDK on the runner. An explicit `net8.0` in the projects would remove this dependence on the building SDK, at the cost of restoring a targeting pack on newer SDKs.
 3. **Links in the guide pages.** `docs/build.py` rewrites relative links in a language README to `ANRGUSC/stateright-frontends` on `main`. For these three guides the targets exist there only once the branch is merged upstream.
 4. **Timeouts and cancellation.** C# accepts a `CancellationToken`. Swift and Kotlin have neither, as Java has neither. `SR_TIMEOUT_MS` works for all.
