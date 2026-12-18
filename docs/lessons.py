@@ -109,4 +109,28 @@ LANGUAGES = {
         "const m = new Model",
         "  console.log(",
     ),
+    "csharp": (
+        "C#",
+        "csharp/Lab/Program.cs",
+        "",
+        "dotnet run --project csharp/Lab --",
+        "var model = new Model",
+        "        Console.WriteLine(line",
+    ),
+    "swift": (
+        "Swift",
+        "swift/Examples/Lab/main.swift",
+        "",
+        "swift run --package-path swift Lab",
+        "let model = Model(",
+        "        print(line",
+    ),
+    "kotlin": (
+        "Kotlin",
+        "kotlin/Lab.kt",
+        'mvn -f java/pom.xml install\nCP="java/target/stateright-0.3.0.jar:$HOME/.m2/repository/com/google/code/gson/gson/2.13.2/gson-2.13.2.jar"\nkotlinc -cp "$CP" kotlin/src/main/kotlin/org/anrgusc/stateright/Stateright.kt kotlin/Lab.kt -include-runtime -d lab-kotlin.jar',
+        'java -cp "lab-kotlin.jar:$CP" LabKt',
+        "val model = Model(",
+        "        println(line",
+    ),
 }

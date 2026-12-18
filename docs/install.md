@@ -43,8 +43,11 @@ Build the current source for CTL* and the companion `stateright-history` executa
 | [C++](cpp.html) | `make -C cpp install PREFIX="$HOME/.local"` | C++17, C11, json-c and zlib for the lab |
 | [Java](java.html) | `mvn -f java/pom.xml install` | JDK 17+, Maven |
 | [JavaScript or TypeScript](javascript.html) | `npm install ./javascript` in the consuming project | Node 22.2+ for the lab, TypeScript for typed examples |
+| [C#](csharp.html) | `dotnet run --project csharp/Lab -- delivery both 0` | .NET SDK 8+ |
+| [Swift](swift.html) | `swift run --package-path swift Lab delivery both 0` | Swift 5.9+ on macOS or Linux, zlib for the lab |
+| [Kotlin](kotlin.html) | `mvn -f kotlin/pom.xml install` after the Java install | JDK 17+, Maven, kotlinc for the examples |
 
-The shell examples use a Unix-like terminal. On macOS install json-c through Homebrew. On Windows the native clients are tested under MSYS2 UCRT64 with GCC, json-c and zlib. Use a semicolon between Windows Java classpath entries.
+The shell examples use a Unix-like terminal. On macOS install json-c through Homebrew. On Windows the native clients are tested under MSYS2 UCRT64 with GCC, json-c and zlib. Use a semicolon between Windows Java classpath entries. The Swift client supports macOS and Linux only.
 
 ## First comparison
 
@@ -58,4 +61,4 @@ The sender can keep losing its packet. The witness shows that delivery can happe
 
 ## Install from release files
 
-Pass the downloaded wheel to `python3 -m pip install` or the npm tarball to `npm install`. The native source bundles contain Makefiles. Keep the sibling C directory in the C++ bundle when installing. For Java, save both the JAR and the POM in the current directory and use `mvn install:install-file -Dfile=stateright-0.3.0.jar -DpomFile=stateright-0.3.0.pom`. For Go, use `go get github.com/ANRGUSC/stateright-frontends/go@v0.3.0` from a consumer module.
+Pass the downloaded wheel to `python3 -m pip install` or the npm tarball to `npm install`. The native source bundles contain Makefiles. Keep the sibling C directory in the C++ bundle when installing. For Java, save both the JAR and the POM in the current directory and use `mvn install:install-file -Dfile=stateright-0.3.0.jar -DpomFile=stateright-0.3.0.pom`. For Go, use `go get github.com/ANRGUSC/stateright-frontends/go@v0.3.0` from a consumer module. Release 0.3.0 predates the C#, Swift and Kotlin clients. Build those three from a checkout.

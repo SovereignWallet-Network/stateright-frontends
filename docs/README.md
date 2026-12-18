@@ -4,7 +4,7 @@
 
 Start with [installation](install.md), then read [modeling a protocol](guide.md) and [replaying a failure](replay.md). For a worked integration, try [the mixed-version Raft upgrade](../go/examples/raft/). See also [troubleshooting](troubleshooting.md), [time and memory](../benchmarks/README.md), [validation](../tests/README.md) and the [client protocol](../PROTOCOL.md).
 
-## Follow one lab in six languages
+## Follow one lab in nine languages
 
 | Language | Setup and API | Tested source |
 |---|---|---|
@@ -14,6 +14,9 @@ Start with [installation](install.md), then read [modeling a protocol](guide.md)
 | Go | [Guide](../go/) | [main.go](../go/examples/lab/main.go) |
 | Java | [Guide](../java/) | [Lab.java](../java/Lab.java) |
 | JavaScript and TypeScript | [Guide](../javascript/) | [lab.js](../javascript/lab.js) and [retry.ts](../javascript/retry.ts) |
+| C# | [Guide](../csharp/) | [Program.cs](../csharp/Lab/Program.cs) |
+| Swift | [Guide](../swift/) | [main.swift](../swift/Examples/Lab/main.swift) |
+| Kotlin | [Guide](../kotlin/) | [Lab.kt](../kotlin/Lab.kt) |
 
 The [release](https://github.com/ANRGUSC/stateright-frontends/releases/latest) includes the searchable site. Extract the documentation ZIP and open index.html. Switch languages on any lesson to see the corresponding code. Each lesson includes a working program, a switch that introduces a fault and an interactive counterexample.
 

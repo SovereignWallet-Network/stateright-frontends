@@ -1,6 +1,6 @@
 # Swift 5.9+
 
-Install a [checker](../README.md#start-with-one-library). The SwiftPM package implements [stateright/1](../PROTOCOL.md) with Foundation only and has no other dependencies. It runs on macOS 10.15.4+ and Linux.
+Install a [checker](../README.md#start-with-one-library). The `Stateright` library implements [stateright/1](../PROTOCOL.md) with Foundation only and has no other dependencies. It runs on macOS 10.15.4+ and Linux. The [lab example](Examples/Lab/main.swift) alone links the system zlib, so building every target on Linux needs the zlib headers.
 
 **It cannot run on an iOS device.** The library starts the checker as a child process, and iOS, iPadOS, tvOS, watchOS and visionOS do not let an app start one. The package stops the build for those platforms with an error. Check the model on a Mac or a Linux host, and share the state type and transition function with the app.
 

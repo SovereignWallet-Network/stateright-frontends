@@ -1,6 +1,6 @@
 # Time and memory
 
-[linux.csv](linux.csv) contains a local reference run with 500 packets, 1,001 reachable states, 1,501 completed edges and three fresh processes per combination. The host was an x86-64 Debian 13 sandbox reporting an AMD EPYC 9V74. Toolchains were Rust 1.90 (release profile), Go 1.24.6, GCC/G++ 14.2 with -O2, OpenJDK 21, Python 3.12 and Node 24. The hosted CI run uploads its own CSV with two repetitions.
+[linux.csv](linux.csv) contains a local reference run with 500 packets, 1,001 reachable states, 1,501 completed edges and three fresh processes per combination. The host was an x86-64 Debian 13 sandbox reporting an AMD EPYC 9V74. Toolchains were Rust 1.90 (release profile), Go 1.24.6, GCC/G++ 14.2 with -O2, OpenJDK 21, Python 3.12 and Node 24. The hosted CI run uploads its own CSV with two repetitions. The reference files in this directory predate the C#, Swift and Kotlin clients and have no rows for them. The CI run measures all nine.
 
 To change the workload on Linux with procfs, run the following from the root.
 

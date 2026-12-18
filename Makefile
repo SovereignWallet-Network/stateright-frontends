@@ -133,6 +133,9 @@ labs: engines $(GSON)
 	$(CXX) -O2 -std=c++17 -Wall -Wextra -Werror -Ic cpp/lab.cpp c/libstateright.a -ljson-c -lz -o bin/lab-cpp
 	go -C go build -o ../bin/lab ./examples/lab
 	$(JAVAC) --release 17 -encoding UTF-8 -cp "$(GSON)" -d bin java/src/main/java/org/anrgusc/Stateright.java java/Lab.java
+	$(DOTNET) build csharp/Lab -c Release $(DOTNET_FLAGS)
+	$(SWIFT) build --package-path swift --scratch-path bin/swift -c release --product Lab
+	$(KOTLINC) -jvm-target 17 -Xjdk-release=17 -cp "bin:$(GSON)" kotlin/src/main/kotlin/org/anrgusc/stateright/Stateright.kt kotlin/Lab.kt -include-runtime -d bin/lab-kotlin.jar
 
 lessons: labs
 	python3 tests/labs.py

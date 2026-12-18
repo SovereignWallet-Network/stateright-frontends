@@ -24,12 +24,20 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
       - name: Install toolchains
         run: |
           rustup toolchain install 1.90.0 --profile minimal --component rustfmt,clippy
           rustup default 1.90.0
           bash tools/ubuntu-deps.sh libjson-c-dev zlib1g-dev graphviz
           npm install -g typescript@5.9.3
+          # Build C# at the root with the .NET 8 SDK, the oldest one its guide names. Swift and kotlinc come from the image.
+          echo '{"sdk":{"version":"8.0.100","rollForward":"latestFeature"}}' > global.json
+          dotnet --version
+          swift --version
+          kotlinc -version
       - name: Test adapters, clients, comparisons, Raft and sanitizers
         run: make ci
       - name: Exhaustive comparisons, randomized oracle, malformed inputs and TLC
@@ -37,6 +45,7 @@ jobs:
       - name: Smoke test independent installations
         run: |
           mvn --batch-mode -f java/pom.xml install
+          mvn --batch-mode -f kotlin/pom.xml install
           bash tests/install.sh
       - name: Benchmark all language and backend pairs
         run: |

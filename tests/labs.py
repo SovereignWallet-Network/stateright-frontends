@@ -18,6 +18,16 @@ PROGRAMS = {
         "bin" + os.pathsep + os.environ.get("GSON", "bin/gson.jar"),
         "Lab",
     ],
+    "csharp": ["dotnet", "bin/csharp/bin/Lab/release/Lab.dll"],
+    "swift": ["bin/swift/release/Lab"],
+    "kotlin": [
+        "java",
+        "-cp",
+        os.pathsep.join(
+            ["bin/lab-kotlin.jar", "bin", os.environ.get("GSON", "bin/gson.jar")]
+        ),
+        "LabKt",
+    ],
 }
 # closed graph size, then safety, possibility, unconditional, weak and strong progress.
 LESSONS = {

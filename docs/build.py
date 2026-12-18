@@ -105,6 +105,8 @@ def parts(lang, k, s, begin, end):
     idx = list(LESSONS).index(k)
     if lang == "python":
         tag = r'^(?: +)(?:el)?if lesson == "(\w+)":'
+    elif lang == "kotlin":
+        tag = r'^\s*"(\w+)" ->'
     else:
         tag = r'^\s*case "?(\w+)"?:'
     matches = list(re.finditer(tag, s, re.M))
@@ -241,6 +243,9 @@ def home():
                 "C++17 · json-c",
                 "JDK 17+",
                 "Node.js · ESM",
+                ".NET SDK 8+",
+                "Swift 5.9+",
+                "JDK 17+ · kotlinc",
             ],
         )
     )

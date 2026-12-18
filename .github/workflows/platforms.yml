@@ -28,6 +28,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "8.0.x"
+      - name: Select the .NET 8 SDK, the oldest one the C# guide names
+        shell: bash
+        run: echo '{"sdk":{"version":"8.0.100","rollForward":"latestFeature"}}' > global.json
       - name: Compile locked engines
         shell: bash
         run: |
@@ -60,7 +66,7 @@ jobs:
           gcc -std=c11 -O2 -c c/stateright.c -o bin/client.o
           gcc -std=c11 -static c/lab.c bin/client.o -ljson-c -lz -o bin/lab-c.exe
           g++ -std=c++17 -static -Ic cpp/lab.cpp bin/client.o -ljson-c -lz -o bin/lab-cpp.exe
-      - name: Check all six frontends and bundle engines
+      - name: Check all nine frontends and bundle engines
         shell: bash
         run: |
           go -C go build -o ../bin/ ./examples/lab
