@@ -19,6 +19,16 @@ PROGRAMS = {
     ],
     "python": ["python3", "python/channel.py"],
     "javascript": ["node", "javascript/channel.js"],
+    "csharp": ["dotnet", "bin/csharp/bin/Channel/release/Channel.dll"],
+    "swift": ["bin/swift/release/Channel"],
+    "kotlin": [
+        "java",
+        "-cp",
+        os.pathsep.join(
+            ["bin/kotlin.jar", "bin", os.environ.get("GSON", "bin/gson.jar")]
+        ),
+        "ChannelKt",
+    ],
 }
 NAMES = "safe backoff lossless live weak strong response stable recurs first until operators recover".split()
 
@@ -86,6 +96,7 @@ def matrix():
 
 def bad_peer():
     # Exercise process and protocol failures independently of the real Rust engines.
+    count = 0
     with tempfile.TemporaryDirectory() as d:
         exe = Path(d) / "stateright-engine"
         exe.write_text("""#!/usr/bin/env python3
@@ -124,7 +135,8 @@ if mode=="late-exit":sys.exit(5)
                 )
                 p = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
                 assert p.returncode > 0, (name, fault, p)
-    print("54 invalid engine responses rejected")
+                count += 1
+    print(f"{count} invalid engine responses rejected")
 
 
 def malformed_requests():

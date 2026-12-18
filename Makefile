@@ -53,6 +53,12 @@ export PATH := $(CURDIR)/engine/target/release:$(CURDIR)/engine-upstream/target/
 JAVAC ?= javac
 GSON ?= $(CURDIR)/bin/gson.jar
 export GSON
+# C#, Swift and Kotlin build into bin/ like the other examples. No package is restored or fetched.
+DOTNET ?= dotnet
+SWIFT ?= swift
+KOTLINC ?= kotlinc
+DOTNET_FLAGS := --artifacts-path bin/csharp --disable-build-servers --nologo -v quiet
+export DOTNET_CLI_TELEMETRY_OPTOUT ?= 1
 .PHONY: engines examples conformance unit sanitize benchmark ci
 engines: engine upstream
 
@@ -81,6 +87,9 @@ examples: engines $(GSON)
 	$(JAVAC) --release 17 -encoding UTF-8 -cp "$(GSON)" -d bin java/src/main/java/org/anrgusc/Stateright.java java/Channel.java java/Checks.java
 	cd javascript && tsc --strict --target ES2022 --module NodeNext --rootDir . --outDir build retry.ts
 	node javascript/build/retry.js
+	$(DOTNET) build csharp/Channel -c Release $(DOTNET_FLAGS)
+	$(SWIFT) build --package-path swift --scratch-path bin/swift -c release --product Channel
+	$(KOTLINC) -jvm-target 17 -Xjdk-release=17 -cp "bin:$(GSON)" kotlin/src/main/kotlin/org/anrgusc/stateright/Stateright.kt kotlin/Channel.kt kotlin/Checks.kt -include-runtime -d bin/kotlin.jar
 
 conformance: examples
 	python3 tests/conformance.py
@@ -96,6 +105,10 @@ unit: examples
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -Ic cpp/test.cpp c/libstateright.a -ljson-c -o bin/test-cpp
 	bin/test-c
 	bin/test-cpp
+	$(DOTNET) build csharp/Checks -c Release $(DOTNET_FLAGS)
+	$(DOTNET) bin/csharp/bin/Checks/release/Checks.dll
+	$(SWIFT) test --package-path swift --scratch-path bin/swift -c release
+	java -cp "bin/kotlin.jar:bin:$(GSON)" ChecksKt
 
 DETECT_LEAKS ?= 1
 SAN := -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1 -no-pie

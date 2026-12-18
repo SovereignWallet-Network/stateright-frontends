@@ -26,13 +26,13 @@ Let d mean i=N and a denote a real deliver step. Let e be d or its negation.
 | operators | G(((e W d) ∧ (d R e)) → e) | Verified on TL, unsupported upstream |
 | recover | AG EF d | Verified on both engines |
 
-The suite runs N=1 unrestricted and N=4 with limits 9 and 8. At 8, exploration must stop with a States reason on every query. The independent expectations catch common-mode errors that mere agreement between backends would miss. This yields 936 checks of individual verdicts including 216 direct pairs on shared supported queries with complete graphs. The harnesses need not choose identical counterexamples.
+The suite runs N=1 unrestricted and N=4 with limits 9 and 8. At 8, exploration must stop with a States reason on every query. The independent expectations catch common-mode errors that mere agreement between backends would miss. This yields 1,404 checks of individual verdicts including 324 direct pairs on shared supported queries with complete graphs. The harnesses need not choose identical counterexamples.
 
 ## Additional coverage
 
 - `make compare` runs [the Go graph comparison](../go/compare_test.go) on 512 directed graphs under both completions and [the Raft comparison](../go/examples/raft/model_test.go) on three scenarios. It checks 11,264 and 21 paired verdicts, respectively, graph statistics and concrete replay. The Go suite separately checks the two-vertex graph oracle, cancellation, stuttering, property and key errors, graph limits and TL product limits.
 - `make unit` runs language-specific parallel-edge, Unicode, custom key, multiple-initial-state, callback failure and replay regressions. The suite also checks 4,000 CTL* answers against an independent graph oracle, bounded history export and the Rust prepare/vote driver. The typed Node example must compile in strict mode. `make sanitize` instruments C and C++ tests with address and undefined-behavior sanitizers. Leak detection defaults to enabled. Environments that prohibit LeakSanitizer's process inspection can use `make sanitize DETECT_LEAKS=0`.
-- `make conformance` also injects a fake checker via a temporary PATH, one process per failure. Wrong versions, unexpected backends, unknown expansions, invalid stats, wrong result counts, bad verdicts, illegal stutters, and early and late nonzero exits must all fail. The 54 fault injections cover all six harnesses. The suite feeds malformed formulas, reserved labels and invalid proposition IDs directly into both Rust backends and tests their watchdogs.
+- `make conformance` also injects a fake checker via a temporary PATH, one process per failure. Wrong versions, unexpected backends, unknown expansions, invalid stats, wrong result counts, bad verdicts, illegal stutters, and early and late nonzero exits must all fail. The 81 fault injections cover all nine harnesses. The suite feeds malformed formulas, reserved labels and invalid proposition IDs directly into both Rust backends and tests their watchdogs.
 - `make benchmark` runs the validated channel workload and collects [timing and memory](../benchmarks/README.md). A performance run must satisfy the same verdict oracle.
 
 ## Adding a frontend

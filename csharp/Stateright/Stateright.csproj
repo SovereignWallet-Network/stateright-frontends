@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Anrgusc.Stateright</AssemblyName>
+    <RootNamespace>Anrgusc.Stateright</RootNamespace>
+    <PackageId>Anrgusc.Stateright</PackageId>
+    <Description>C# harnesses for Stateright and Stateright-TL</Description>
+    <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/ANRGUSC/stateright-frontends</RepositoryUrl>
+  </PropertyGroup>
+</Project>

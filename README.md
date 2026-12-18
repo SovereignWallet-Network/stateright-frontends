@@ -30,6 +30,9 @@ Alternatively, run `make engines` and put `$PWD/engine/target/release` and `$PWD
 | [Java](java/) | JDK 17+, Maven | `mvn -f java/pom.xml install` | [Java](java/Channel.java) |
 | [Python](python/) | Python 3.10+ | `python3 -m pip install ./python` in a virtual environment | [Python](python/channel.py) |
 | [JavaScript and TypeScript](javascript/) | Node 18+, ESM | `npm install ./javascript` | [JavaScript](javascript/channel.js) and [typed retry](javascript/retry.ts) |
+| [C#](csharp/) | .NET SDK 8+ | `dotnet add reference csharp/Stateright/Stateright.csproj` | [C#](csharp/Channel/Program.cs) |
+| [Swift](swift/) | Swift 5.9+ on macOS or Linux | `.package(path: "swift")` in a SwiftPM manifest | [Swift](swift/Examples/Channel/main.swift) |
+| [Kotlin](kotlin/) | JDK 17+, Maven, the Java library | `mvn -f kotlin/pom.xml install` after the Java install | [Kotlin](kotlin/Channel.kt) |
 
 For example, with the Python package and TL executable installed, a sender can drop the same packet forever. Weak fairness rules this out if delivery stays enabled.
 
@@ -76,6 +79,9 @@ All six clients can ask whether one execution visits two checkpoints infinitely 
 | Java | `Backend.TL` | `Backend.UPSTREAM` | `new Options(Backend.BOTH)` |
 | Python | `backend="stateright-tl"` | `backend="stateright"` | `backend="both"` |
 | JavaScript and TypeScript | `{backend: "stateright-tl"}` | `{backend: "stateright"}` | `{backend: "both"}` |
+| C# | `Backend.TL` | `Backend.Upstream` | `new Options { Backend = Backend.Both }` |
+| Swift | `.tl` | `.upstream` | `Options(backend: .both)` |
+| Kotlin | `Backend.TL` | `Backend.UPSTREAM` | `check(Backend.BOTH) { … }` |
 
 Install all three executables for comparison. A disagreement between decisive verdicts, different graph statistics or a changed successor row fails the run. A query unsupported by one backend yields Inconclusive with both answers. The dual report uses TL traces for agreed results. The separate reports are available by recording a comparison.
 
@@ -119,20 +125,20 @@ Use small bounds first. The client retains snapshots and the checker retains its
 
 ## Reproduce the tests
 
-Use Linux with Rust 1.90 (Clippy and rustfmt), Go 1.23+, GCC and G++, libjson-c-dev, Java 17+, Python 3.10+, Node 22.2+, zlib headers, TypeScript 5.9, curl and Make. The full install check also uses Maven, npm and pip. The [workflow](.github/workflows/ci.yml) records a complete setup. Make downloads a checksum-pinned Gson jar or accepts `GSON=/absolute/path/to/gson.jar`.
+Use Linux with Rust 1.90 (Clippy and rustfmt), Go 1.23+, GCC and G++, libjson-c-dev, Java 17+, Python 3.10+, Node 22.2+, zlib headers, TypeScript 5.9, a .NET SDK, Swift 5.9+, kotlinc, curl and Make. The full install check also uses Maven, npm and pip. The [workflow](.github/workflows/ci.yml) records a complete setup. Make downloads a checksum-pinned Gson jar or accepts `GSON=/absolute/path/to/gson.jar`.
 
 | Command | Evidence |
 |---|---|
 | `make retry`, `make retry-upstream` | Minimal loss cycle and weak fairness in Go |
 | `make demo`, `make demo-upstream` | Three real etcd Raft voters, two worker versions, three upgrade scenarios |
 | `make compare` | 512 three-vertex graphs × two completion modes × eleven common properties and 21 paired Raft verdicts |
-| `make conformance` | All six clients × both checkers, two modes, exact and exhausted bounds, invalid peer tests |
+| `make conformance` | All nine clients × both checkers, two modes, exact and exhausted bounds, invalid peer tests |
 | `make unit`, `make sanitize` | Client regressions, TypeScript compilation, ASan and UBSan on C and C++ |
 | `make ci` | Go and Raft tests, comparisons, client suites, sanitizers, vet, formatting and Clippy |
 | `make verify` | Full Linux gate including CI, 30,720 cross-language graph pairs, 10,000 seeded graphs, 64 TLC cases and malformed inputs |
 | `make lessons` | Eight protocols and eight injected faults per frontend |
 | `make scale` | Both engines on trees of 1,000 to 1,000,000 states with native Rust controls |
-| `make benchmark` | Cold-process wall time and sampled memory for all 12 combinations |
+| `make benchmark` | Cold-process wall time and sampled memory for all 18 combinations |
 
 The channel example encodes a batch of N packets. State i ≥ 0 counts successful deliveries. A loss enters −i−1, where a retry returns to i. Delivery is enabled on alternate steps of this cycle. Under Terminal completion, weak fairness still permits perpetual loss while strong fairness forces completion. Under Tlc completion, a run can stutter forever in backoff. This distinction is tested independently in every language. See [validation and extending the suite](tests/README.md) and [benchmark methodology](benchmarks/README.md).
 

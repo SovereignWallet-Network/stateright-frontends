@@ -18,3 +18,7 @@ node_modules/
 /site/
 /lab-c
 /lab-cpp
+/csharp/*/bin/
+/csharp/*/obj/
+/swift/.build/
+/kotlin/target/

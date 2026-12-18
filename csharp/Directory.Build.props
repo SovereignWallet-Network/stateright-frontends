@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup>
+    <!-- Target the framework bundled with the installed SDK, so that no targeting pack is restored from NuGet. -->
+    <TargetFramework>net$(BundledNETCoreAppTargetFrameworkVersion)</TargetFramework>
+    <!-- Keep the sources within C# 12 so that the .NET 8 SDK and later can compile them. -->
+    <LangVersion>12.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Start programs with `dotnet Name.dll`. No native launcher is produced or signed. -->
+    <UseAppHost>false</UseAppHost>
+    <Version>0.3.0</Version>
+  </PropertyGroup>
+</Project>
