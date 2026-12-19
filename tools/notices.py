@@ -41,13 +41,15 @@ def write_notices(archive):
                 ("license", "licence", "copyright", "copying", "notice", "unlicense")
             )
         )
-        if (
-            not files
-            and pkg["name"] in ("tlx-base", "tlx-live")
-            and pkg["version"] == "0.3.0"
+        if not files and (pkg["name"], pkg["version"]) in (
+            ("tlx-base", "0.3.0"),
+            ("tlx-base", "0.3.1"),
+            ("tlx-live", "0.3.0"),
         ):
             # These crate archives omit the license text from their workspace.
+            # The text is the same at the commits that 0.3.0 and tlx-base 0.3.1 were published from.
             # https://github.com/tlaplus-x/tlx/blob/e5efd8880ed34d0f505bab0da7d4a5d16b7166c3/LICENSE
+            # https://github.com/tlaplus-x/tlx/blob/6a309fe339c2d1c160bd9d361a008181c413f438/LICENSE
             files = [Path(__file__).with_name("tlx-LICENSE")]
         if not files:
             raise ValueError(f"Missing license files for {key}")

@@ -75,41 +75,44 @@ This was the second attempt. The first stopped at `mvn -f java/pom.xml install`,
 
 ### On runners after the parity work
 
-`ci.yml` and `platforms.yml` were each run once in the fork on the parity commit, `651fa58`. All four jobs stopped at their first C# build, so nothing after that build has run on a runner.
+`ci.yml` and `platforms.yml` were run twice in the fork.
 
-| Job | Passed before the stop | Stopped at |
+**First run, on `651fa58`.** All four jobs stopped at their first C# build with `MSB3644`: no reference assemblies for `.NETFramework,Version=v0.0`. `csharp/Directory.Build.props` set `TargetFramework` to `net$(BundledNETCoreAppTargetFrameworkVersion)`. The .NET 8 SDK defines that property in `Microsoft.NET.Sdk.DefaultItems.props`, which it reads after `Directory.Build.props`, so the value was `net`. SDK 11 defines it before that file is read, which is why the Mac built. Each project file now sets `TargetFramework` itself, where the property is defined under both SDKs.
+
+**Second run, on `67b4ea2`, with that fix.** The `check` job passed every step on `ubuntu-24.04`, with .NET SDK 8.0.428, Swift 6.4.3 and kotlinc 2.4.21:
+
+| Step | Result |
+|---|---|
+| `make ci` | Passed. C#: 109 checks. Swift: 7 XCTest cases. Kotlin: 107 checks. 1,404 verdict checks, 324 shared pairs, 81 invalid engine responses rejected. |
+| `make exhaustive randomized faults tlc` | Passed. Each of the nine languages: 8 lessons, 8 injected faults, 5,120 graph verdict pairs. 144 matching graphs, 6,912 trace validations, 414 malformed requests rejected. |
+| Both Maven installs, `tests/install.sh` | Passed. The C#, Swift and Kotlin consumers printed the channel results. kotlinc 2.4.21 compiled the Kotlin consumer against the jar that Maven built with Kotlin 2.5.0. |
+| `benchmarks/run.py --repeat 2` | Passed, with rows for the three new programs on both checkers. |
+| `make docs`, `tests/site.py` | Passed, with the real Markdown package. 96 pages built, 105 tested at desktop and mobile widths. |
+| `tools/packages.sh` | Passed. 12 files in `dist/`. |
+
+The three `engines` jobs failed at the last part of `tools/distribute.py`, after every driver had passed:
+
+| Runner | Toolchains | Lab drivers |
 |---|---|---|
-| `check` on `ubuntu-24.04` | Toolchain setup, the `check` target and the examples of the six original clients. | `dotnet build csharp/Channel` in `make ci`. |
-| `engines` on `ubuntu-24.04`, `macos-15` and `windows-2025` | Both engines, the C, C++ and Go labs, `mvn -f java/pom.xml install`, and compiling the Java and Kotlin labs. | `dotnet build csharp/Lab` in `tools/distribute.py`. |
+| `ubuntu-24.04` | .NET SDK 8.0.428, Swift 6.4.3, kotlinc 2.4.21 | All nine gave matching lines for the intact and faulty two-phase commit. |
+| `macos-15` | .NET SDK 8.0.428, Swift 6.1.2, kotlinc 2.5.0 | All nine, as above. |
+| `windows-2025` | .NET SDK 8.0.428, kotlinc 2.5.0 | Eight, without Swift. The Kotlin options went through the argument file. |
 
-The error was `MSB3644`: no reference assemblies for `.NETFramework,Version=v0.0`. `csharp/Directory.Build.props` set `TargetFramework` to `net$(BundledNETCoreAppTargetFrameworkVersion)`. The .NET 8 SDK defines that property in `Microsoft.NET.Sdk.DefaultItems.props`, which it reads after `Directory.Build.props`, so the value was `net`. SDK 11 defines it before that file is read, which is why the Mac built. The first runner job used the image's default SDK, whose version its log does not show. Each project file now sets `TargetFramework` itself, where the property is defined under both SDKs.
+The failure is `Missing license files for ... tlx-base@0.3.1`, raised by `tools/notices.py` while it writes the engine archive. It is not caused by this branch. The crate archives of `tlx-base` and `tlx-live` carry no license file, and the script substituted `tools/tlx-LICENSE` for version 0.3.0 only. Commit `732de4f` moved `engine/Cargo.lock` to `tlx-base` 0.3.1. The upstream run on `main` at `1e12dfc` fails in the same three jobs with the same message. The license at the commit that 0.3.1 was published from is byte for byte `tools/tlx-LICENSE`.
 
-The fix was checked on the Mac with SDK 11.0.101: `make unit conformance lessons` from a clean C# build, and the C# lines of `tests/install.sh`. For the .NET 8 SDK it rests on reading that SDK's sources. It has not run on a runner.
-
-The run did show three things:
-
-- `actions/setup-dotnet@v6` installed SDK 8.0.428, and the `global.json` step selected it, on all three systems.
-- kotlinc was 2.4.21 on `ubuntu-24.04` and 2.5.0 on `macos-15` and `windows-2025`.
-- The Kotlin lab compiled through the argument file on all three systems, Windows included. It did not get to run.
+The script now accepts `tlx-base` 0.3.1 as well, by name and version, so any other version still stops it. Its `write_notices` was run on the Mac for the three runner targets, macOS arm64, Linux x86-64 and Windows x86-64. Each bundle holds a license file for every crate, and `tlx-base` 0.3.2 and `tlx-live` 0.3.1 are refused. The fix has not run on a runner.
 
 ## What was not run
 
-Nothing below has run to the end since the parity work. All of it needs a hosted runner or a download.
-
 | Item | Reason |
 |---|---|
-| The edited `ci.yml` and `platforms.yml` past the first C# build | The run above stopped there. The steps before it passed, `actions/setup-dotnet@v6` and the `global.json` step included. |
-| C# under the .NET 8 SDK | The Mac has SDK 11.0.101 only. The runner builds under 8.0 failed on the target framework before compiling any source, and the fix has not run under 8.0. The sources hold to C# 12, which the compiler enforces. The framework calls were checked against .NET 8 by reading, not by a compiler. |
-| `mvn -f kotlin/pom.xml install` | `kotlin-maven-plugin` is not in the local Maven cache and nothing was downloaded. CI now runs it, and `tests/install.sh` and `tools/packages.sh` depend on its output. The POM names Kotlin 2.5.0. The `ubuntu-24.04` image listed kotlinc 2.4.21 on 2026-12-18, so the smoke test there compiles the channel with an older compiler than the one that built the jar. |
-| Markdown rendering and `tests/site.py` | Markdown and Playwright are not installed on the Mac. |
-| The new clients on macOS and Windows runners | `platforms.yml` builds them there. On Windows `kotlinc` is a batch file, and `cmd.exe` splits bare arguments at `=` and `;`. `tools/distribute.py` therefore passes the compiler options in an argument file. The Kotlin lab compiled that way on all three runners. No new lab driver has run on a runner, and the C# and Swift labs have not been built on one. |
-| The Swift lab on Linux | It needs the zlib headers. The existing C lab needs them too, and both workflows already provide them. |
-| `make scale`, `make benchmark` | They need Linux procfs. `benchmarks/scale.py` picks up the new drivers from `tests/labs.py`. |
-| `make check`, `make sanitize`, `make randomized`, `make tlc` | Not rerun. The parity work does not touch what they cover. They passed in the runner job above. |
+| The archive and upload steps of `platforms.yml` | The license check stopped the script first in the second run. The fix has not run on a runner. |
+| The unit checks of the three clients on macOS and Windows runners | `platforms.yml` runs the lab drivers only. On macOS the unit checks passed on the Mac. On Windows they have not run. |
+| `make scale` | It needs Linux procfs and is not part of CI. `benchmarks/scale.py` picks up the new drivers from `tests/labs.py`. |
 
 ## Remaining
 
-1. **A passing CI run on the branch.** The one run so far stopped at the C# target framework. Run `ci.yml` and `platforms.yml` again in the fork with that fix and fix what they show next. The items in the table above are the likely places.
+1. **A passing `platforms.yml` run.** Run it again in the fork with the license fix. Upstream `main` needs the same change to `tools/notices.py`.
 2. **Target framework.** The C# projects target the framework bundled with the SDK that builds them. With the CI change, `tools/packages.sh` builds the package with the .NET 8 SDK, so it targets `net8.0`. `tests/install.sh` runs outside the checkout, where `global.json` does not apply, so it packs and consumes with the newest SDK on the runner. An explicit `net8.0` in the projects would remove this dependence on the building SDK, at the cost of restoring a targeting pack on newer SDKs.
 3. **Links in the guide pages.** `docs/build.py` rewrites relative links in a language README to `ANRGUSC/stateright-frontends` on `main`. For these three guides the targets exist there only once the branch is merged upstream.
 4. **Timeouts and cancellation.** C# accepts a `CancellationToken`. Swift and Kotlin have neither, as Java has neither. `SR_TIMEOUT_MS` works for all.
