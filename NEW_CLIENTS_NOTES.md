@@ -75,7 +75,7 @@ This was the second attempt. The first stopped at `mvn -f java/pom.xml install`,
 
 ### On runners after the parity work
 
-`ci.yml` and `platforms.yml` were run twice in the fork.
+`ci.yml` was run twice in the fork and `platforms.yml` three times. The last run of each passed.
 
 **First run, on `651fa58`.** All four jobs stopped at their first C# build with `MSB3644`: no reference assemblies for `.NETFramework,Version=v0.0`. `csharp/Directory.Build.props` set `TargetFramework` to `net$(BundledNETCoreAppTargetFrameworkVersion)`. The .NET 8 SDK defines that property in `Microsoft.NET.Sdk.DefaultItems.props`, which it reads after `Directory.Build.props`, so the value was `net`. SDK 11 defines it before that file is read, which is why the Mac built. Each project file now sets `TargetFramework` itself, where the property is defined under both SDKs.
 
@@ -100,19 +100,21 @@ The three `engines` jobs failed at the last part of `tools/distribute.py`, after
 
 The failure is `Missing license files for ... tlx-base@0.3.1`, raised by `tools/notices.py` while it writes the engine archive. It is not caused by this branch. The crate archives of `tlx-base` and `tlx-live` carry no license file, and the script substituted `tools/tlx-LICENSE` for version 0.3.0 only. Commit `732de4f` moved `engine/Cargo.lock` to `tlx-base` 0.3.1. The upstream run on `main` at `1e12dfc` fails in the same three jobs with the same message. The license at the commit that 0.3.1 was published from is byte for byte `tools/tlx-LICENSE`.
 
-The script now accepts `tlx-base` 0.3.1 as well, by name and version, so any other version still stops it. Its `write_notices` was run on the Mac for the three runner targets, macOS arm64, Linux x86-64 and Windows x86-64. Each bundle holds a license file for every crate, and `tlx-base` 0.3.2 and `tlx-live` 0.3.1 are refused. The fix has not run on a runner.
+The script now accepts `tlx-base` 0.3.1 as well, by name and version, so any other version still stops it. Its `write_notices` was run on the Mac for the three runner targets, macOS arm64, Linux x86-64 and Windows x86-64. Each bundle holds a license file for every crate, and `tlx-base` 0.3.2 and `tlx-live` 0.3.1 are refused.
+
+**Third run, on `b022446`, with the license fix.** Only `platforms.yml` was run, because the commit changes nothing but `tools/notices.py` and these notes. All three `engines` jobs passed every step, with the toolchains and the driver results of the table above. Each job wrote its engine archive and uploaded it. The contents of the uploaded archives were not inspected.
 
 ## What was not run
 
 | Item | Reason |
 |---|---|
-| The archive and upload steps of `platforms.yml` | The license check stopped the script first in the second run. The fix has not run on a runner. |
+| The checkers inside the uploaded archives | The jobs check the engines before they archive them. Nobody has downloaded an archive, unpacked it and run it. |
 | The unit checks of the three clients on macOS and Windows runners | `platforms.yml` runs the lab drivers only. On macOS the unit checks passed on the Mac. On Windows they have not run. |
 | `make scale` | It needs Linux procfs and is not part of CI. `benchmarks/scale.py` picks up the new drivers from `tests/labs.py`. |
 
 ## Remaining
 
-1. **A passing `platforms.yml` run.** Run it again in the fork with the license fix. Upstream `main` needs the same change to `tools/notices.py`.
+1. **The license fix upstream.** Upstream `main` needs the same change to `tools/notices.py`. Until then its `engines` jobs fail.
 2. **Target framework.** The C# projects target the framework bundled with the SDK that builds them. With the CI change, `tools/packages.sh` builds the package with the .NET 8 SDK, so it targets `net8.0`. `tests/install.sh` runs outside the checkout, where `global.json` does not apply, so it packs and consumes with the newest SDK on the runner. An explicit `net8.0` in the projects would remove this dependence on the building SDK, at the cost of restoring a targeting pack on newer SDKs.
 3. **Links in the guide pages.** `docs/build.py` rewrites relative links in a language README to `ANRGUSC/stateright-frontends` on `main`. For these three guides the targets exist there only once the branch is merged upstream.
 4. **Timeouts and cancellation.** C# accepts a `CancellationToken`. Swift and Kotlin have neither, as Java has neither. `SR_TIMEOUT_MS` works for all.
