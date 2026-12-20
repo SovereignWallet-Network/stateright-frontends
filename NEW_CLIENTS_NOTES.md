@@ -75,7 +75,7 @@ This was the second attempt. The first stopped at `mvn -f java/pom.xml install`,
 
 ### On runners after the parity work
 
-`ci.yml` was run twice in the fork and `platforms.yml` three times. The last run of each passed.
+`ci.yml` and `platforms.yml` were each run three times in the fork. The last run of each passed.
 
 **First run, on `651fa58`.** All four jobs stopped at their first C# build with `MSB3644`: no reference assemblies for `.NETFramework,Version=v0.0`. `csharp/Directory.Build.props` set `TargetFramework` to `net$(BundledNETCoreAppTargetFrameworkVersion)`. The .NET 8 SDK defines that property in `Microsoft.NET.Sdk.DefaultItems.props`, which it reads after `Directory.Build.props`, so the value was `net`. SDK 11 defines it before that file is read, which is why the Mac built. Each project file now sets `TargetFramework` itself, where the property is defined under both SDKs.
 
@@ -123,6 +123,10 @@ On the Mac, `tests/labs.py --graphs 512`, `tests/conformance.py`, `tests/faults.
 **The Linux `stateright-both` needs glibc 2.39.** In a Debian 12 container with glibc 2.36 the other three checkers start, and the Python lab gives the expected lines on `stateright-engine` and `stateright-upstream`. `stateright-both` stops with ``version `GLIBC_2.39' not found``. It starts the other two checkers as child processes. The Rust standard library refers to `pidfd_spawnp` and `pidfd_getpid` for that, and a build on `ubuntu-24.04` records glibc 2.39 as required because of them. The same source and runner are on upstream `main`, so this is not caused by the branch.
 
 In an `ubuntu:24.04` container under Docker Desktop on the Mac, with glibc 2.39, all four start. With the checkers in that container and the clients on the Mac, `tests/labs.py --graphs 64` passes for all nine languages and `tests/faults.py` rejects its 414 requests. The two engine crates built from source in a Debian 12 container, on arm64 with Rust 1.95, give a `stateright-both` that starts there. `docs/install.md` now names the glibc versions and the Windows runtime.
+
+### The `check` job on `1f1ff17`
+
+The fifth run was `ci.yml` on `1f1ff17`, after the license fix and the change to `docs/install.md`. Its `check` job passed every step on `ubuntu-24.04`, with the toolchains and the counts of the second run. `make docs` built 96 pages with the real Markdown package, and `tests/site.py` tested 105 at desktop and mobile widths, the changed installation page among them. The `native`, `pages` and `release` jobs run on `main` only and were skipped.
 
 ### `make scale`
 
