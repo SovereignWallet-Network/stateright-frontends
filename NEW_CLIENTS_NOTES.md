@@ -102,15 +102,52 @@ The failure is `Missing license files for ... tlx-base@0.3.1`, raised by `tools/
 
 The script now accepts `tlx-base` 0.3.1 as well, by name and version, so any other version still stops it. Its `write_notices` was run on the Mac for the three runner targets, macOS arm64, Linux x86-64 and Windows x86-64. Each bundle holds a license file for every crate, and `tlx-base` 0.3.2 and `tlx-live` 0.3.1 are refused.
 
-**Third run, on `b022446`, with the license fix.** Only `platforms.yml` was run, because the commit changes nothing but `tools/notices.py` and these notes. All three `engines` jobs passed every step, with the toolchains and the driver results of the table above. Each job wrote its engine archive and uploaded it. The contents of the uploaded archives were not inspected.
+**Third run, on `b022446`, with the license fix.** Only `platforms.yml` was run, because the commit changes nothing but `tools/notices.py` and these notes. All three `engines` jobs passed every step, with the toolchains and the driver results of the table above. Each job wrote its engine archive and uploaded it.
+
+### On the uploaded archives
+
+The three archives of the third run were downloaded to the Mac on 2026-12-20. Their SHA-256 digests match the ones GitHub recorded. Each archive holds the four checkers, both lock files as on the branch, and a notice folder with a license for each of its 42 (macOS), 43 (Linux) or 44 (Windows) crates.
+
+A fourth run then used the same uploaded archives on the three runners. It ran from a temporary branch of the fork whose `platforms.yml` held only these checks. The branch was deleted afterwards. Each job unpacked its archive, put only that directory on `PATH`, and passed:
+
+| Runner | Python and JavaScript labs, three backends | C# unit checks | Kotlin unit checks | Swift unit checks |
+|---|---|---|---|---|
+| `ubuntu-24.04` | Expected lines | 109 | 107 | 7 |
+| `macos-15` | Expected lines | 109 | 107 | 7 |
+| `windows-2025` | Expected lines | 84 | 83 | Not supported |
+
+Windows has fewer checks because the scripted peer is a shell script. The 25 checks of C# and 24 of Kotlin that use it skip there.
+
+On the Mac, `tests/labs.py --graphs 512`, `tests/conformance.py`, `tests/faults.py` and `tests/test_histories.py` also pass on the macOS archive, with the counts of the `check` job.
+
+**The Linux `stateright-both` needs glibc 2.39.** In a Debian 12 container with glibc 2.36 the other three checkers start, and the Python lab gives the expected lines on `stateright-engine` and `stateright-upstream`. `stateright-both` stops with ``version `GLIBC_2.39' not found``. It starts the other two checkers as child processes. The Rust standard library refers to `pidfd_spawnp` and `pidfd_getpid` for that, and a build on `ubuntu-24.04` records glibc 2.39 as required because of them. The same source and runner are on upstream `main`, so this is not caused by the branch. `docs/install.md` names no glibc version.
+
+### `make scale`
+
+The fourth run also ran `make scale` on `ubuntu-24.04`. All nine languages and the Rust control gave the expected line at 1,000, 10,000, 100,000 and 1,000,000 states on both checkers: 80 runs, no failure. Each figure below is one run on a shared runner, so small differences mean nothing.
+
+| One million states | TL wall time | TL peak MiB | Upstream wall time | Upstream peak MiB |
+|---|---:|---:|---:|---:|
+| Rust control | 0.2 s | 245 | 0.3 s | 217 |
+| Go | 9.4 s | 678 | 9.2 s | 740 |
+| C | 12.5 s | 813 | 12.8 s | 880 |
+| C++ | 14.0 s | 885 | 14.2 s | 953 |
+| Python | 19.7 s | 676 | 18.5 s | 743 |
+| JavaScript | 14.8 s | 700 | 15.4 s | 752 |
+| Java | 9.6 s | 1206 | 9.5 s | 1311 |
+| C# | 8.5 s | 762 | 7.9 s | 829 |
+| Swift | 20.7 s | 622 | 20.7 s | 689 |
+| Kotlin | 9.9 s | 1297 | 9.2 s | 1347 |
+
+The same 80 runs passed on the Mac with the memory sample left out, because that sample reads Linux procfs.
 
 ## What was not run
 
 | Item | Reason |
 |---|---|
-| The checkers inside the uploaded archives | The jobs check the engines before they archive them. Nobody has downloaded an archive, unpacked it and run it. |
-| The unit checks of the three clients on macOS and Windows runners | `platforms.yml` runs the lab drivers only. On macOS the unit checks passed on the Mac. On Windows they have not run. |
-| `make scale` | It needs Linux procfs and is not part of CI. `benchmarks/scale.py` picks up the new drivers from `tests/labs.py`. |
+| The scripted-peer checks on Windows | They need a POSIX shell and skip there by design. The same faults are checked on Linux and macOS. |
+| The Windows checkers without the Visual C++ runtime | All four import `VCRUNTIME140.dll`, which does not come with Windows. The runner has it. `docs/install.md` does not mention it. |
+| `stateright-both` on other systems with a glibc older than 2.39 | Only Debian 12 was tried. Ubuntu 22.04 and RHEL 9 have still older versions. |
 
 ## Remaining
 
@@ -129,4 +166,5 @@ The script now accepts `tlx-base` 0.3.1 as well, by name and version, so any oth
 - The Java client accepts graph statistics sent as JSON strings, for example `"edges":"1"`, because Gson converts them. The C# and Swift clients reject that report. The Kotlin checks therefore omit this one fault.
 - `examples/prepare-vote/test.sh`, the Makefile and `tools/distribute.py` assume each crate's own `target/` directory. A host-wide Cargo `target-dir` breaks them. Here `CARGO_TARGET_DIR` was exported for the script, and `engine/target/release` and `engine-upstream/target/release` hold symbolic links to the built checkers.
 - On macOS, `make -C c channel` and `make -C cpp channel` leave `channel.dSYM` directories that `.gitignore` does not cover.
+- The Linux archive's `stateright-both` does not start on a glibc older than 2.39, as described above. Building on an older image, or naming the requirement in `docs/install.md`, would settle it.
 - The `release` job of `ci.yml` uploads everything in `dist/`. After this branch that includes the NuGet package, the Kotlin jar and POM, and the Swift source archive.
