@@ -16,6 +16,10 @@ command -v stateright-engine stateright-upstream stateright-both
 
 In Windows PowerShell, extract into a dedicated directory, then use `$env:Path = "$HOME\stateright;$env:Path"` if the executables are in that folder. Run `Get-Command stateright-engine,stateright-upstream,stateright-both` to confirm.
 
+The prebuilt Linux executables are for x86-64 systems with glibc. `stateright-both` needs glibc 2.39 or newer, as in Ubuntu 24.04 and Debian 13. The others need 2.34. Run `ldd --version` to see the installed version. On an older system `stateright-both` stops because `GLIBC_2.39` is not found. Build the engines there from source as shown below, or use one checker at a time. In a container the glibc of the image counts, not that of the host.
+
+The prebuilt Windows executables are for x86-64 and need the Microsoft Visual C++ runtime, which is not part of Windows. If Windows reports that `VCRUNTIME140.dll` is missing, install the x64 [Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+
 ## Get the examples
 
 ```sh

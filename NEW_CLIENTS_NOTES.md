@@ -120,7 +120,9 @@ Windows has fewer checks because the scripted peer is a shell script. The 25 che
 
 On the Mac, `tests/labs.py --graphs 512`, `tests/conformance.py`, `tests/faults.py` and `tests/test_histories.py` also pass on the macOS archive, with the counts of the `check` job.
 
-**The Linux `stateright-both` needs glibc 2.39.** In a Debian 12 container with glibc 2.36 the other three checkers start, and the Python lab gives the expected lines on `stateright-engine` and `stateright-upstream`. `stateright-both` stops with ``version `GLIBC_2.39' not found``. It starts the other two checkers as child processes. The Rust standard library refers to `pidfd_spawnp` and `pidfd_getpid` for that, and a build on `ubuntu-24.04` records glibc 2.39 as required because of them. The same source and runner are on upstream `main`, so this is not caused by the branch. `docs/install.md` names no glibc version.
+**The Linux `stateright-both` needs glibc 2.39.** In a Debian 12 container with glibc 2.36 the other three checkers start, and the Python lab gives the expected lines on `stateright-engine` and `stateright-upstream`. `stateright-both` stops with ``version `GLIBC_2.39' not found``. It starts the other two checkers as child processes. The Rust standard library refers to `pidfd_spawnp` and `pidfd_getpid` for that, and a build on `ubuntu-24.04` records glibc 2.39 as required because of them. The same source and runner are on upstream `main`, so this is not caused by the branch.
+
+In an `ubuntu:24.04` container under Docker Desktop on the Mac, with glibc 2.39, all four start. With the checkers in that container and the clients on the Mac, `tests/labs.py --graphs 64` passes for all nine languages and `tests/faults.py` rejects its 414 requests. The two engine crates built from source in a Debian 12 container, on arm64 with Rust 1.95, give a `stateright-both` that starts there. `docs/install.md` now names the glibc versions and the Windows runtime.
 
 ### `make scale`
 
@@ -146,7 +148,7 @@ The same 80 runs passed on the Mac with the memory sample left out, because that
 | Item | Reason |
 |---|---|
 | The scripted-peer checks on Windows | They need a POSIX shell and skip there by design. The same faults are checked on Linux and macOS. |
-| The Windows checkers without the Visual C++ runtime | All four import `VCRUNTIME140.dll`, which does not come with Windows. The runner has it. `docs/install.md` does not mention it. |
+| The Windows checkers without the Visual C++ runtime | All four import `VCRUNTIME140.dll`, which does not come with Windows. The runner has it. `docs/install.md` names it. |
 | `stateright-both` on other systems with a glibc older than 2.39 | Only Debian 12 was tried. Ubuntu 22.04 and RHEL 9 have still older versions. |
 
 ## Remaining
@@ -166,5 +168,5 @@ The same 80 runs passed on the Mac with the memory sample left out, because that
 - The Java client accepts graph statistics sent as JSON strings, for example `"edges":"1"`, because Gson converts them. The C# and Swift clients reject that report. The Kotlin checks therefore omit this one fault.
 - `examples/prepare-vote/test.sh`, the Makefile and `tools/distribute.py` assume each crate's own `target/` directory. A host-wide Cargo `target-dir` breaks them. Here `CARGO_TARGET_DIR` was exported for the script, and `engine/target/release` and `engine-upstream/target/release` hold symbolic links to the built checkers.
 - On macOS, `make -C c channel` and `make -C cpp channel` leave `channel.dSYM` directories that `.gitignore` does not cover.
-- The Linux archive's `stateright-both` does not start on a glibc older than 2.39, as described above. Building on an older image, or naming the requirement in `docs/install.md`, would settle it.
+- The Linux archive's `stateright-both` does not start on a glibc older than 2.39, as described above. `docs/install.md` now says so. Building the archive on an older image would remove the requirement.
 - The `release` job of `ci.yml` uploads everything in `dist/`. After this branch that includes the NuGet package, the Kotlin jar and POM, and the Swift source archive.
