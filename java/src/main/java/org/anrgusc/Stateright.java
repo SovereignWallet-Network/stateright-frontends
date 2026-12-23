@@ -263,6 +263,12 @@ public final class Stateright {
     return new Property<>("ltl", name, f, list);
   }
 
+  /** The cast is erased, so {@code e} reaches the caller unchanged. */
+  @SuppressWarnings("unchecked")
+  private static <E extends Throwable> E unchecked(Throwable e) throws E {
+    throw (E) e;
+  }
+
   private record Node(String op, String name, int left, int right) {}
 
   private record Assumption(int id, boolean strong) {}
@@ -425,13 +431,13 @@ public final class Stateright {
         for (; n < count && from + n < states.size() && size < BLOCK_WORDS; n++) {
           if (from + n == failedRow) {
             if (n != 0) break;
-            if (failure instanceof Error e) throw e;
-            throw (RuntimeException) failure;
+            throw Stateright.<RuntimeException>unchecked(failure);
           }
           int end = size;
           try {
             expand(states.get(from + n));
-          } catch (RuntimeException | Error e) {
+          } catch (Throwable e) {
+            // Callbacks in Kotlin, for example, can throw checked exceptions.
             if (n == 0) throw e;
             // Only propagate this failure if the search reaches its row.
             failedRow = from + n;
