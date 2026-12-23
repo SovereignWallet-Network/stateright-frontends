@@ -35,6 +35,24 @@ def replay(request, rows, query, result):
             s = edge["to"]
     require(entry == s, "cycle closure")
     root = query["root"]
+
+    def check_fair(start):
+        for a in query["fair"]:
+            enabled = [
+                any(a["id"] in e["truth"] for e in rows[v]["actions"])
+                for v in states[start:]
+            ]
+            if (any if a["strong"] else all)(enabled):
+                require(
+                    any(a["id"] in e["truth"] for e in edges[start:]), "unfair cycle"
+                )
+
+    if query["kind"] == "ctlstar" and query["fair"] and trace["cycle"]:
+        # A fair path that refutes the outer universal quantifier. Checking the
+        # formula itself would need the labels of nested quantifiers.
+        require(result["verdict"] == "Violated", "bad CTL* path")
+        check_fair(len(trace["prefix"]))
+        return
     if query["kind"] != "ltl":
         require(not trace["cycle"], "unexpected cycle")
         if query["kind"] == "ctlstar":
@@ -60,13 +78,7 @@ def replay(request, rows, query, result):
     n = len(states)
     start = len(trace["prefix"])
     require(start < n, "missing loop")
-    for a in query["fair"]:
-        enabled = [
-            any(a["id"] in e["truth"] for e in rows[v]["actions"])
-            for v in states[start:]
-        ]
-        if (any if a["strong"] else all)(enabled):
-            require(any(a["id"] in e["truth"] for e in edges[start:]), "unfair cycle")
+    check_fair(start)
     universe = set(range(n))
 
     def pre(x):

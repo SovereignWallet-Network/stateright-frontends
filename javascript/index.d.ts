@@ -23,6 +23,7 @@ export interface Transition<S> {
   action: string;
   to: S;
 }
+export type Transitions<S> = Iterable<Transition<S>>;
 export interface Hop<S> extends Transition<S> {
   slot: number;
 }
@@ -86,7 +87,11 @@ export function alwaysReachable<S>(
   name: string,
   p: (s: S) => boolean,
 ): Property<S>;
-export function ctlStar<S>(name: string, f: Formula<S>): Property<S>;
+export function ctlStar<S>(
+  name: string,
+  f: Formula<S>,
+  ...fair: Fairness<S>[]
+): Property<S>;
 export function ltl<S>(
   name: string,
   f: Formula<S>,
@@ -95,9 +100,16 @@ export function ltl<S>(
 export class Model<S> {
   constructor(
     initial: Iterable<S>,
-    next: (s: S) => Iterable<Transition<S>>,
+    next: (s: S) => Transitions<S> | PromiseLike<Transitions<S>>,
     key?: (s: S) => unknown,
   );
+  /** Throws if `next` returns a promise. Use replayAsync for those models. */
   replay(trace: Trace<S>, mode?: Mode): void;
+  /** `signal` and `timeout` (milliseconds) interrupt a pending promise. */
+  replayAsync(
+    trace: Trace<S>,
+    mode?: Mode,
+    options?: { signal?: AbortSignal; timeout?: number },
+  ): Promise<void>;
   check(props: Property<S>[], options?: Options): Promise<Report<S>>;
 }

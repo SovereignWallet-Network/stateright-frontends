@@ -1,0 +1,10 @@
+wrong 60000 0 0: server wrote its whole answer 300 of 300; client {"got 400": 1, "write BrokenPipe": 297, "write ConnectionReset": 2}
+wrong 60000 0 1: server wrote its whole answer 300 of 300; client {"got 400": 300}
+wrong 60000 1 0: server wrote its whole answer 300 of 300; client {"got 400": 300}
+right 60000 0 0: server wrote its whole answer 300 of 300; client {"got 200": 300}
+linger=0 body=60000: http.client {'got 400': 30}  curl {'400 exit=0': 30}
+linger=0 body=10000000: http.client {'ConnectionResetError': 30}  curl {'413 exit=0': 30}
+   server: {'refused=true answered=true': 120, '': 1}
+linger=1 body=60000: http.client {'got 400': 30}  curl {'400 exit=0': 30}
+linger=1 body=10000000: http.client {'got 413': 30}  curl {'413 exit=0': 30}
+   server: {'refused=true answered=true': 120, '': 1}

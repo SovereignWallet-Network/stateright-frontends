@@ -89,13 +89,24 @@ func LTL[S any](name string, f Formula[S], fair ...Fairness[S]) Property[S] {
 }
 
 // CTLStar checks a state formula at all initial states. Quantify paths with
-// Exists or ForAll. Use state atoms only and no fairness assumptions.
-func CTLStar[S any](name string, f Formula[S]) Property[S] {
-	return Property[S]{kind: "ctlstar", name: name, formula: f}
+// Exists or ForAll. Use state atoms only. Every quantifier ranges over the
+// paths that satisfy all the fairness assumptions. With assumptions, a
+// violation may carry a fair path that refutes a universal claim.
+func CTLStar[S any](name string, f Formula[S], fair ...Fairness[S]) Property[S] {
+	return Property[S]{kind: "ctlstar", name: name, formula: f, fair: fair}
 }
 
 // AlwaysReachable asks whether every reachable state has some path to p
 // (CTL AG EF p). Both engines report a finite prefix to a trap on violation.
 func AlwaysReachable[S any](name string, p func(S) bool) Property[S] {
 	return Property[S]{kind: "recover", name: name, formula: Atom(name, p)}
+}
+
+// A liveness violation always has a cycle. A fair CTL* violation may include a
+// path as evidence. Other violations and witnesses end in a state.
+func (p Property[S]) cycleAllowed(present bool) bool {
+	if p.kind == "ctlstar" && len(p.fair) > 0 {
+		return true
+	}
+	return present == (p.kind == "ltl")
 }

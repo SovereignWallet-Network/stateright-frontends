@@ -72,7 +72,8 @@ sr_formula sr_step(sr_model *, const char *, sr_transition, void *);
 /* For unary operators, pass 0 as the last argument. */
 sr_formula sr_apply(sr_model *, sr_op, sr_formula, sr_formula);
 /* SR_CTLSTAR takes a state formula. Quantify temporal subexpressions
- * with SR_EXISTS or SR_FORALL. Step atoms and fairness are LTL-only. */
+ * with SR_EXISTS or SR_FORALL. Step atoms are LTL-only. SR_LTL and SR_CTLSTAR
+ * accept fairness, which then restricts every path quantifier. */
 int sr_query(sr_model *, const char *, sr_kind, sr_formula, const sr_fair *,
              size_t);
 /* Reports belong to the model and last until the next check or sr_free.

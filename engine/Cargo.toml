@@ -1,6 +1,6 @@
 [package]
 name = "stateright-engine"
-version = "0.3.0"
+version = "0.5.0"
 license = "BSD-3-Clause"
 default-run = "stateright-engine"
 edition = "2021"
@@ -9,4 +9,4 @@ publish = false
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-stateright = { git = "https://github.com/ANRGUSC/stateright-tl", rev = "4542ae35e7bb785c661d6b23a88b645dae63da11", features = ["temporal"] }
+stateright = { git = "https://github.com/ANRGUSC/stateright-tl", rev = "745fecb263f17a43e65a6902ce5256d5dda312f0", features = ["temporal"] }

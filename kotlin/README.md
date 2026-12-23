@@ -9,7 +9,7 @@ mvn -f java/pom.xml install
 mvn -f kotlin/pom.xml install
 ```
 
-Then declare `org.anrgusc:stateright-kotlin:0.3.0` as a dependency. The Java library, Gson and the Kotlin standard library are transitive. From the repository root, `make examples` compiles the layer and the [channel](Channel.kt) with `kotlinc` instead.
+Then declare `org.anrgusc:stateright-kotlin:0.5.0` as a dependency. The Java library, Gson and the Kotlin standard library are transitive. From the repository root, `make examples` compiles the layer and the [channel](Channel.kt) with `kotlinc` instead.
 
 ```sh
 make examples

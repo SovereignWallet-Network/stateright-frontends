@@ -2,7 +2,7 @@
 
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
-import os, platform, subprocess, shutil
+import os, platform, subprocess, shutil, sys, tempfile
 
 from notices import write_notices
 
@@ -79,7 +79,8 @@ arch = {"amd64": "x86_64", "aarch64": "arm64"}.get(
     platform.machine().lower(), platform.machine().lower()
 )
 system = {"Darwin": "macos"}.get(platform.system(), platform.system().lower())
-with ZipFile(f"dist/stateright-{system}-{arch}.zip", "w", ZIP_DEFLATED) as out:
+archive = Path(f"dist/stateright-{system}-{arch}.zip")
+with ZipFile(archive, "w", ZIP_DEFLATED) as out:
     for f in sorted(stage.glob("stateright-*")):
         out.write(f, f.name)
     for d in ["engine", "engine-upstream"]:
@@ -87,3 +88,20 @@ with ZipFile(f"dist/stateright-{system}-{arch}.zip", "w", ZIP_DEFLATED) as out:
     out.write("README.md")
     out.write("LICENSE")
     write_notices(out)
+
+# Exercise the same bytes users extract from the ZIP, not a source-tree fallback.
+with tempfile.TemporaryDirectory() as directory:
+    extracted = Path(directory)
+    with ZipFile(archive) as bundle:
+        for executable in ("stateright-engine", "stateright-upstream"):
+            path = Path(bundle.extract(executable + suffix, extracted))
+            if not suffix:
+                path.chmod(0o755)
+    env = dict(os.environ, PATH=str(extracted) + os.pathsep + os.defpath)
+    subprocess.run(
+        [sys.executable, str(root / "tests" / "ctlstar.py"), "--smoke"],
+        cwd=extracted,
+        env=env,
+        timeout=90,
+        check=True,
+    )

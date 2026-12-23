@@ -1,4 +1,4 @@
-use super::{completed, protocol::*, Graph, Mode};
+use super::{protocol::*, Graph, STUTTER};
 use serde_json::{json, Value};
 use stateright::{Checker, Fairness, Model, Path, Property};
 use std::{collections::HashSet, sync::Arc};
@@ -21,6 +21,8 @@ pub(super) struct Check {
     graph: Arc<Graph>,
     test: Test,
     fair: Vec<Assumption>,
+    // For each fairness class, the action kinds that take it.
+    taken: Vec<Vec<bool>>,
 }
 
 // Use source and outgoing slot as the action. This preserves parallel edges
@@ -89,10 +91,13 @@ impl Check {
                 }
             }
         };
+        let kinds = &graph.client.lock().unwrap().kinds;
+        let taken = q.fair.iter().map(|f| kinds.on_actions(f.id)).collect();
         Ok(Self {
-            graph,
+            graph: Arc::clone(&graph),
             test,
             fair: q.fair.clone(),
+            taken,
         })
     }
 
@@ -107,25 +112,24 @@ impl Check {
             | Test::Recover(i)
             | Test::Eventually(i)
             | Test::LeadsTo(_, i)
-            | Test::Recur(i) => self.graph.labels[*s][i],
+            | Test::Recur(i) => self.graph.label(*s, i),
             Test::Always(_) => false,
-            Test::Stable(_) => *s == self.graph.rows.len(),
+            Test::Stable(_) => *s == self.graph.rows.count(),
         }
     }
     fn trigger(&self, s: &usize) -> bool {
         match self.test {
-            Test::LeadsTo(i, _) => self.graph.labels[*s][i],
+            Test::LeadsTo(i, _) => self.graph.label(*s, i),
             Test::Recur(_) => true,
-            Test::Always(i) => !self.graph.labels[*s][i],
+            Test::Always(i) => !self.graph.label(*s, i),
             _ => unreachable!(),
         }
     }
 
     fn class<const I: usize>(&self, e: &Edge) -> bool {
         e.slot.is_some_and(|k| {
-            self.graph.rows[e.from].actions[k]
-                .truth
-                .contains(&self.fair[I].id)
+            let kind = self.graph.rows.steps(e.from)[k].kind;
+            kind != STUTTER && self.taken[I][kind as usize]
         })
     }
 
@@ -137,11 +141,11 @@ impl Check {
         let Test::Stable(i) = self.test else {
             unreachable!()
         };
-        e.slot.is_none() || !self.graph.labels[e.from][i]
+        e.slot.is_none() || !self.graph.label(e.from, i)
     }
 
-    pub(super) fn run(self, mode: Mode) -> Result<Value> {
-        let expected = self.graph.rows.len() + usize::from(self.stable());
+    pub(super) fn run(self) -> Result<Value> {
+        let expected = self.graph.rows.count() + usize::from(self.stable());
         let reach = matches!(self.test, Test::Reach(_));
         let c = self.checker().threads(1).spawn_bfs().join();
         // The coverage invariant keeps BFS running after a query discovery.
@@ -154,29 +158,35 @@ impl Check {
         match c.discovery(NAME) {
             Some(path) => {
                 let verdict = if reach { "Witness" } else { "Violated" };
-                let trace = c.model().trace(mode, path)?;
+                let trace = c.model().trace(path)?;
                 Ok(json!({"verdict":verdict,"trace":trace}))
             }
             None => Ok(json!({"verdict":if reach {"Unreachable"} else {"Verified"}})),
         }
     }
 
-    fn trace(&self, mode: Mode, path: Path<usize, Edge>) -> Result<Value> {
+    fn trace(&self, path: Path<usize, Edge>) -> Result<Value> {
         let cycle = path.loop_start();
         let steps = path.into_vec();
         let start = steps[0].0;
         let mut seen = HashSet::new();
         let mut hops = vec![];
+        let mut client = self.graph.client.lock().unwrap();
         for &(id, action) in &steps {
-            let row = self.graph.rows.get(id).ok_or("private state in trace")?;
-            if seen.insert(id) && completed(&self.graph.schema, id, mode)? != *row {
-                return Err("Client model changed during replay".into());
+            if id >= self.graph.rows.count() {
+                return Err("private state in trace".into());
+            }
+            if seen.insert(id) {
+                client.fetch(id, 1)?;
             }
             if let Some(e) = action {
                 let k = e.slot.ok_or("private exit in trace")?;
-                let a = &row.actions[k];
-                let slot = if a.name.is_empty() { -1 } else { k as i64 };
-                hops.push(json!({"slot":slot,"to":a.to,"action":a.name}));
+                let s = self.graph.rows.steps(id)[k];
+                hops.push(if s.kind == STUTTER {
+                    json!({"slot":-1,"to":s.to,"action":""})
+                } else {
+                    json!({"slot":k,"to":s.to,"action":client.kinds.actions[s.kind as usize].name})
+                });
             }
         }
         let split = cycle.unwrap_or(hops.len());
@@ -216,8 +226,8 @@ impl Model for Check {
         self.graph.initial.clone()
     }
     fn actions(&self, &from: &usize, out: &mut Vec<Edge>) {
-        if let Some(row) = self.graph.rows.get(from) {
-            out.extend((0..row.actions.len()).map(|k| Edge {
+        if from < self.graph.rows.count() {
+            out.extend((0..self.graph.rows.steps(from).len()).map(|k| Edge {
                 from,
                 slot: Some(k),
             }));
@@ -228,8 +238,8 @@ impl Model for Check {
     }
     fn next_state(&self, &from: &usize, e: Edge) -> Option<usize> {
         Some(match e.slot {
-            Some(k) => self.graph.rows[from].actions[k].to,
-            None => self.graph.rows.len(),
+            Some(k) => self.graph.rows.steps(from)[k].to as usize,
+            None => self.graph.rows.count(),
         })
     }
     fn properties(&self) -> Vec<Property<Self>> {

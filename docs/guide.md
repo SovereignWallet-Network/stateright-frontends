@@ -51,4 +51,6 @@ Each fairness class describes a set of real outgoing transitions. Weak fairness 
 
 Choose a callback boundary where state can be copied faithfully. Invoke the production transition function on a fresh copy, then freeze both the updated state and emitted messages. If opaque internal state cannot be copied, recreate the worker from a boot image and replay its deterministic input history. The [Raft example](raft.html) does this for two etcd versions. The [CRC lesson](python-framing.html) demonstrates the smaller boundary of a pure library function.
 
+For [Rattle models](rattle.html), write the finite transition function in Rattle and use the Python adapter to define propositions, queries and fairness. Encode all persistent state as integer tuples and enumerate each enabled action explicitly. The official unproved compiler or the optional guarded rattlec compiler builds the worker. This adapter checks the supplied transition model and does not infer schedules from arbitrary concurrent code.
+
 Test the harness itself. Deliberately remove a guard and require the corresponding property to fail. Replay the path with the unmodified implementation. Compare the sequence of observations with an integration test before treating a model failure as an implementation defect.

@@ -128,7 +128,7 @@ LANGUAGES = {
     "kotlin": (
         "Kotlin",
         "kotlin/Lab.kt",
-        'mvn -f java/pom.xml install\nCP="java/target/stateright-0.3.0.jar:$HOME/.m2/repository/com/google/code/gson/gson/2.13.2/gson-2.13.2.jar"\nkotlinc -cp "$CP" kotlin/src/main/kotlin/org/anrgusc/stateright/Stateright.kt kotlin/Lab.kt -include-runtime -d lab-kotlin.jar',
+        'mvn -f java/pom.xml install\nCP="java/target/stateright-0.5.0.jar:$HOME/.m2/repository/com/google/code/gson/gson/2.13.2/gson-2.13.2.jar"\nkotlinc -cp "$CP" kotlin/src/main/kotlin/org/anrgusc/stateright/Stateright.kt kotlin/Lab.kt -include-runtime -d lab-kotlin.jar',
         'java -cp "lab-kotlin.jar:$CP" LabKt',
         "val model = Model(",
         "        println(line",

@@ -190,7 +190,10 @@ public:
   void always_reachable(const string &name, Pred f) {
     add(name, SR_RECOVER, atom(name, std::move(f)));
   }
-  void ctlstar(const string &name, Formula f) { add(name, SR_CTLSTAR, f); }
+  void ctlstar(const string &name, Formula f,
+               const vector<Fairness> &fair = {}) {
+    add(name, SR_CTLSTAR, f, fair);
+  }
   void ltl(const string &name, Formula f, const vector<Fairness> &fair = {}) {
     add(name, SR_LTL, f, fair);
   }
@@ -200,7 +203,8 @@ public:
     for (auto &s : initial)
       intern(s);
     auto *r = sr_check(handle.get(), options);
-    if (failure)
+    // A completed check may have met an error past the state where it stopped.
+    if (!r && failure)
       std::rethrow_exception(failure);
     require(r != nullptr);
     Report<S> out{r->backend, r->mode, {}, {}};

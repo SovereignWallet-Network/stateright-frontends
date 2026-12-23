@@ -53,6 +53,8 @@ m.ctlstar("recovery stays possible", done.eventually().exists().always().forall(
 m.ctlstar("some path drops forever", (!done).always().exists());
 ```
 
-Supply a state formula built from state atoms. CTL* queries cannot use step
-atoms or fairness. A violation identifies a failing initial state. The
-upstream backend returns `Inconclusive` for CTL* queries.
+Supply a state formula built from state atoms. Pass fairness as a third argument,
+as for `ltl`, to restrict every path quantifier to fair paths. A violation
+identifies a failing initial state, and under fairness may add a path with a
+repeating cycle. Fairness on CTL* needs a library and engine from this
+source revision. v0.5.0 rejects it. The upstream backend returns `Inconclusive` for CTL* queries.

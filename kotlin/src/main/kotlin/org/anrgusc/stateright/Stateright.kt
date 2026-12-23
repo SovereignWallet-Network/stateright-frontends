@@ -1,5 +1,5 @@
 /*
- * Idiomatic Kotlin over the Java client. The stateright/1 protocol is implemented once, in
+ * Idiomatic Kotlin over the Java client. The checker protocol is implemented once, in
  * org.anrgusc.Stateright. This file adds null-safe results, a property builder and operators.
  */
 package org.anrgusc.stateright

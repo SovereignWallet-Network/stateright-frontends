@@ -1,5 +1,7 @@
 # Python 3.10+
 
+**To check existing `asyncio` code without writing a model, see [stateright.aio](../docs/asyncio.md).** It needs CPython 3.11 to 3.13 and no checker executable. The rest of this page covers explicit models.
+
 Install one [checker](../README.md#start-with-one-library). From the repository root, use a virtual environment.
 
 ```sh
@@ -127,6 +129,19 @@ assert [r.verdict for r in report.results] == ["Verified", "Violated", "Verified
 `ctlstar` checks the state formula at every initial state. A violation identifies
 a failing initial state. A single path generally cannot explain all branching
 choices. Use `always_reachable` for a shortest path to an unrecoverable state.
-CTL* uses state atoms without fairness assumptions. Use a current
-Stateright-TL engine for these queries. The upstream and comparison backends
+CTL* formulas use state atoms. The upstream and comparison backends
 report unsupported CTL* queries as Inconclusive.
+
+Add `sr.weak(step)` or `sr.strong(step)` to restrict **every** path quantifier to
+fair paths. The scheduler above can then no longer wait forever.
+
+```python
+recover = sr.step("recover", lambda s, action, t: action == "recover")
+fair = model.check(sr.ctlstar("AF done", done.eventually().forall(), sr.weak(recover)))
+assert fair.results[0].verdict == "Verified"
+```
+
+This makes it possible to ask whether the system can always reach a point after
+which progress is inevitable, written `AG EF A GF p`. A violated universal claim
+may include a fair path with a repeating cycle. Fairness on CTL* needs a client and engine
+ from this source revision. v0.5.0 rejects it.

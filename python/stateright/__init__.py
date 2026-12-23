@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import json
+import struct
 import subprocess
 from dataclasses import dataclass
 from threading import Timer
@@ -13,7 +14,11 @@ ENGINES = {
     "stateright": "stateright-upstream",
     "stateright-tl": "stateright-engine",
 }
-VERSION = "stateright/1"
+VERSION = "stateright/2"
+
+
+# A block ends early at this many words, so large rows do not pile up.
+BLOCK_WORDS = 1 << 18
 
 
 class CheckerError(RuntimeError):
@@ -118,9 +123,13 @@ def ltl(name, f, *fair):
     return Property("ltl", name, f, fair)
 
 
-def ctlstar(name, f):
-    """Check a CTL* state formula at every initial state."""
-    return Property("ctlstar", name, f)
+def ctlstar(name, f, *fair):
+    """Check a CTL* state formula at every initial state.
+
+    Every path quantifier ranges over the paths that satisfy all the fairness
+    assumptions.
+    """
+    return Property("ctlstar", name, f, fair)
 
 
 @dataclass(frozen=True)
@@ -197,8 +206,8 @@ def _plan(props):
     for p in props:
         root = visit(p.formula)
         if p.kind == "ctlstar":
-            if p.formula in with_steps or p.fair:
-                raise ValueError("CTL* requires state atoms and no fairness")
+            if p.formula in with_steps:
+                raise ValueError("CTL* requires state atoms")
             if p.formula in paths:
                 raise ValueError("CTL* paths require exists() or forall()")
         elif p.formula in quantified:
@@ -213,6 +222,75 @@ def _plan(props):
     return nodes, ids, queries
 
 
+class _Rows:
+    """Encodes blocks of rows. Rows name each distinct action and truth list by number."""
+
+    def __init__(self, model, states, intern, ids):
+        self.model, self.states, self.intern = model, states, intern
+        self.on_state = [x for x in ids.items() if x[0].op == "state"]
+        self.on_step = [x for x in ids.items() if x[0].op == "step"]
+        self.state_kinds, self.action_kinds = {}, {}
+        self.added = [], []  # Kinds the engine has not seen.
+        self.words = []
+        self.failed = None
+
+    def expand(self, s):
+        truth = _truth(self.on_state, s)
+        kind = self.state_kinds.get(truth)
+        if kind is None:
+            kind = self.state_kinds[truth] = len(self.state_kinds)
+            self.added[0].append(truth)
+        words, kinds, on_step = self.words, self.action_kinds, self.on_step
+        start = len(words)
+        words += (kind, 0)
+        for a, t in self.model.next(s):
+            to = self.intern(t)
+            action = a, _truth(on_step, s, a, t) if on_step else ()
+            kind = kinds.get(action)
+            if kind is None:
+                _name(a)
+                kind = kinds[action] = len(kinds)
+                self.added[1].append(action)
+            words += (kind, to)
+        words[start + 1] = (len(words) - start) // 2 - 1
+
+    def block(self, first, count):
+        """Rows of the first state and of the known states after it, at most count."""
+        if any(type(i) is not int for i in (first, count)) or not (
+            0 <= first < len(self.states) and count > 0
+        ):
+            raise CheckerError("invalid expansion request")
+        words = self.words
+        words.clear()
+        n = 0
+        while n < count and first + n < len(self.states) and len(words) < BLOCK_WORDS:
+            if self.failed and first + n == self.failed[0]:
+                if n:
+                    break
+                raise self.failed[1]
+            end = len(words)
+            try:
+                self.expand(self.states[first + n])
+            except Exception as error:
+                if not n:
+                    raise
+                # The engine may stop at a bound before it needs this row.
+                self.failed = (first + n, error)
+                del words[end:]
+                break
+            n += 1
+        states, actions = self.added
+        text = b""
+        if states or actions:
+            new = dict(
+                states=states, actions=[dict(name=a, truth=t) for a, t in actions]
+            )
+            text = json.dumps(new, ensure_ascii=False, allow_nan=False).encode()
+            self.added = [], []
+        head = struct.pack("<3I", n, len(text), len(words))
+        return head + text + struct.pack(f"<{len(words)}I", *words)
+
+
 def _truth(atoms, *args):
     out = []
     for f, i in atoms:
@@ -221,7 +299,7 @@ def _truth(atoms, *args):
             raise TypeError(f"{f.name} must return bool")
         if value:
             out.append(i)
-    return out
+    return tuple(out)
 
 
 class Model(Generic[S]):
@@ -291,8 +369,7 @@ class Model(Generic[S]):
                 raise CheckerError("unknown state")
             return states[i]
 
-        labels = [x for x in ids.items() if x[0].op == "state"]
-        steps = [x for x in ids.items() if x[0].op == "step"]
+        rows = _Rows(self, states, intern, ids)
         bounds = dict(limits or {})
         if bounds.keys() - {
             "states",
@@ -315,35 +392,28 @@ class Model(Generic[S]):
                 [engine or ENGINES[backend]],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                encoding="utf-8",
             )
         except OSError as e:
             raise CheckerError(str(e)) from e
         timer = Timer(timeout, proc.kill) if timeout is not None else None
 
-        def send(value):
-            proc.stdin.write(
-                json.dumps(value, ensure_ascii=False, allow_nan=False) + "\n"
-            )
+        def send(data):
+            proc.stdin.write(data)
             proc.stdin.flush()
 
         try:
             if timer:
                 timer.start()
             try:
-                send(request)
+                text = json.dumps(request, ensure_ascii=False, allow_nan=False)
+                send(text.encode() + b"\n")
                 for line in proc.stdout:
                     msg = json.loads(line)
                     if msg.get("version") != VERSION:
                         raise CheckerError("protocol mismatch")
                     if "expand" not in msg:
                         break
-                    s = state(msg["expand"])
-                    actions = [
-                        dict(name=_name(a), to=intern(t), truth=_truth(steps, s, a, t))
-                        for a, t in self.next(s)
-                    ]
-                    send(dict(truth=_truth(labels, s), actions=actions))
+                    send(rows.block(msg["expand"], msg.get("count")))
                 else:
                     raise CheckerError("engine exited without a report")
                 proc.stdin.close()
@@ -403,7 +473,10 @@ class Model(Generic[S]):
                 raise CheckerError("invalid verdict")
             if t is not None:
                 t = Trace(state(t["start"]), hops(t["prefix"]), hops(t["cycle"]))
-                if bool(t.cycle) != (p.kind == "ltl"):
+                # A fair CTL* violation may include a path. Other branching
+                # violations only name the failing state.
+                optional = p.kind == "ctlstar" and p.fair
+                if not optional and bool(t.cycle) != (p.kind == "ltl"):
                     raise CheckerError("invalid cycle")
                 self.replay(t, mode)
             results.append(Result(p.name, v, reason, t))

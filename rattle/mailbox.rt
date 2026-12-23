@@ -1,0 +1,52 @@
+// Up to three numbered messages, capacity two. Set newest_first to 1
+// to simulate an implementation that takes the newest message by mistake.
+#[total]
+fn advance(count: i64) -> i64
+    requires { count < 3 }
+    ensures { result ≡ count + 1 }
+{
+    count + 1
+}
+
+#[unconfined]
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let request = args.next().unwrap();
+    let newest_first = args.next().unwrap().parse::<i64>().unwrap();
+    if request == "start" {
+        println!("1");
+        println!("@ 0 0 0 0 1");
+        return;
+    }
+    assert!(request == "step");
+    let sent = args.next().unwrap().parse::<i64>().unwrap();
+    let received = args.next().unwrap().parse::<i64>().unwrap();
+    let head = args.next().unwrap().parse::<i64>().unwrap();
+    let tail = args.next().unwrap().parse::<i64>().unwrap();
+    let ordered = args.next().unwrap().parse::<i64>().unwrap();
+    let send = sent < 3 && tail == 0;
+    let take = head != 0;
+    if send && take {
+        println!("2");
+    } else if send || take {
+        println!("1");
+    } else {
+        println!("0");
+    }
+    if send {
+        let id = advance(sent);
+        if head == 0 {
+            println!("send {} {} {} 0 {}", id, received, id, ordered);
+        } else {
+            println!("send {} {} {} {} {}", id, received, head, id, ordered);
+        }
+    }
+    if take {
+        let reverse = newest_first == 1 && tail != 0;
+        let value = if reverse { tail } else { head };
+        let pending = if reverse { head } else { tail };
+        let expected = advance(received);
+        let ok = if expected == value { ordered } else { 0 };
+        println!("receive {} {} {} 0 {}", sent, expected, pending, ok);
+    }
+}

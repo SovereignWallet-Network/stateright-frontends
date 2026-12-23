@@ -1,0 +1,548 @@
+
+// ======================================================================
+// Model-checking harness. Appended to rattle-raft's src/lib.rt as a child
+// module so it can snapshot/restore private fields. No implementation code
+// above this line is modified by the harness.
+// ======================================================================
+mod mc {
+    use super::{LogEntry, NodeId, RaftMessage, RaftNode, RaftOutput, RaftRole, RaftRpc};
+    use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+    const N: usize = 3;
+
+    // Parameters shared by both models. Order = command-line order.
+    pub struct Cfg {
+        timed: bool,       // 0 async network, any-order delivery. 1 lockstep ticks, instant network
+        timeouts: [u32; 3],
+        heartbeat: u32,
+        elections: i64,    // async only: number of timer expiries
+        proposals: i64,
+        compactions: i64,
+        drops: i64,
+        dups: i64,         // async only
+        restarts: i64,
+        keep: bool,        // restart keeps the state Raft calls persistent
+        stops: i64,
+        isolations: i64,   // timed only
+        outage: i64,       // timed only: longest isolation in ticks
+    }
+
+    pub const PARAMS: usize = 15;
+
+    impl Cfg {
+        pub fn parse(w: &[i64]) -> Cfg {
+            Cfg {
+                timed: w[0] == 1,
+                timeouts: [w[1] as u32, w[2] as u32, w[3] as u32],
+                heartbeat: w[4] as u32,
+                elections: w[5],
+                proposals: w[6],
+                compactions: w[7],
+                drops: w[8],
+                dups: w[9],
+                restarts: w[10],
+                keep: w[11] == 1,
+                stops: w[12],
+                isolations: w[13],
+                outage: w[14],
+            }
+        }
+        fn node(&self, i: usize) -> RaftNode {
+            RaftNode::new((i + 1) as u64, vec![1, 2, 3], self.timeouts[i], self.heartbeat)
+        }
+    }
+
+    pub struct World {
+        nodes: Vec<RaftNode>,
+        alive: [bool; 3],
+        applied: Vec<Vec<u8>>, // what each replica's application has applied, by index
+        chosen: Vec<u8>,       // ghost: first value applied anywhere at each index
+        bad: i64,              // ghost: 1 = two replicas applied different values, 2 = gap in application
+        net: Vec<RaftMessage>,
+        left: [i64; 8],        // elections, proposals, compactions, drops, dups, restarts, stops, isolations
+        isolated: i64,         // 0 none, otherwise node ID
+        outage: i64,
+    }
+
+    fn put_msg(m: &RaftMessage, w: &mut Vec<i64>) {
+        w.push(m.from as i64);
+        w.push(m.to as i64);
+        match &m.rpc {
+            RaftRpc::RequestVote { term, candidate_id, last_log_index, last_log_term } => {
+                w.extend([1, *term as i64, *candidate_id as i64, *last_log_index as i64, *last_log_term as i64]);
+            }
+            RaftRpc::RequestVoteResp { term, vote_granted } => {
+                w.extend([2, *term as i64, *vote_granted as i64]);
+            }
+            RaftRpc::AppendEntries { term, leader_id, prev_log_index, prev_log_term, entries, leader_commit } => {
+                w.extend([3, *term as i64, *leader_id as i64, *prev_log_index as i64, *prev_log_term as i64,
+                          *leader_commit as i64, entries.len() as i64]);
+                for e in entries {
+                    w.extend([e.index as i64, e.term as i64, e.data[0] as i64]);
+                }
+            }
+            RaftRpc::AppendEntriesResp { term, success, match_index, conflict_index } => {
+                w.extend([4, *term as i64, *success as i64, *match_index as i64, *conflict_index as i64]);
+            }
+            RaftRpc::InstallSnapshot { term, leader_id, last_included_index, last_included_term, data } => {
+                w.extend([5, *term as i64, *leader_id as i64, *last_included_index as i64,
+                          *last_included_term as i64, data.len() as i64]);
+                w.extend(data.iter().map(|b| *b as i64));
+            }
+            RaftRpc::InstallSnapshotResp { term, last_included_index } => {
+                w.extend([6, *term as i64, *last_included_index as i64]);
+            }
+        }
+    }
+
+    pub struct Rd<'a> { w: &'a [i64], at: usize }
+    impl<'a> Rd<'a> {
+        pub fn new(w: &'a [i64]) -> Rd<'a> { Rd { w, at: 0 } }
+        fn n(&mut self) -> i64 { let v = self.w[self.at]; self.at += 1; v }
+        fn u(&mut self) -> u64 { self.n() as u64 }
+        fn b(&mut self) -> bool { self.n() == 1 }
+        fn bytes(&mut self) -> Vec<u8> {
+            let k = self.n();
+            (0..k).map(|_| self.n() as u8).collect()
+        }
+        fn msg(&mut self) -> RaftMessage {
+            let from = self.u();
+            let to = self.u();
+            let rpc = match self.n() {
+                1 => RaftRpc::RequestVote { term: self.u(), candidate_id: self.u(), last_log_index: self.u(), last_log_term: self.u() },
+                2 => RaftRpc::RequestVoteResp { term: self.u(), vote_granted: self.b() },
+                3 => {
+                    let term = self.u();
+                    let leader_id = self.u();
+                    let prev_log_index = self.u();
+                    let prev_log_term = self.u();
+                    let leader_commit = self.u();
+                    let k = self.n();
+                    let entries = (0..k).map(|_| LogEntry { index: self.u(), term: self.u(), data: vec![self.n() as u8] }).collect();
+                    RaftRpc::AppendEntries { term, leader_id, prev_log_index, prev_log_term, entries, leader_commit }
+                }
+                4 => RaftRpc::AppendEntriesResp { term: self.u(), success: self.b(), match_index: self.u(), conflict_index: self.u() },
+                5 => RaftRpc::InstallSnapshot { term: self.u(), leader_id: self.u(), last_included_index: self.u(), last_included_term: self.u(), data: self.bytes() },
+                6 => RaftRpc::InstallSnapshotResp { term: self.u(), last_included_index: self.u() },
+                _ => panic!("bad message kind"),
+            };
+            RaftMessage { from, to, rpc }
+        }
+    }
+
+    impl World {
+        pub fn start(c: &Cfg) -> World {
+            World {
+                nodes: (0..N).map(|i| c.node(i)).collect(),
+                alive: [true; 3],
+                applied: vec![Vec::new(); N],
+                chosen: Vec::new(),
+                bad: 0,
+                net: Vec::new(),
+                left: [c.elections, c.proposals, c.compactions, c.drops, c.dups, c.restarts, c.stops, c.isolations],
+                isolated: 0,
+                outage: 0,
+            }
+        }
+
+        /// Merge states that no future transition can tell apart.
+        fn canon(&mut self, c: &Cfg) {
+            for (i, n) in self.nodes.iter_mut().enumerate() {
+                if !self.alive[i] {
+                    *n = c.node(i);
+                    self.applied[i].clear();
+                }
+                n.known_leader = None; // only reported to clients in NotLeader
+                if n.role != RaftRole::Leader {
+                    // become_leader rebuilds both maps and zeroes heartbeat_elapsed.
+                    n.next_index.clear();
+                    n.match_index.clear();
+                    n.heartbeat_elapsed = 0;
+                } else {
+                    n.election_elapsed = 0; // already 0: campaign zeroes it and leaders never count it
+                }
+                if n.role != RaftRole::Candidate {
+                    n.votes_granted.clear();
+                }
+                if !c.timed {
+                    n.election_elapsed = 0;
+                    n.heartbeat_elapsed = 0;
+                }
+            }
+            if c.timed {
+                // Terms are compared only with one another, so once every live node's
+                // term exceeds every logged term, a common shift changes nothing.
+                let logged = self.nodes.iter().enumerate().filter(|(i, _)| self.alive[*i])
+                    .map(|(_, n)| n.log.iter().map(|e| e.term).max().unwrap_or(0).max(n.snapshot_last_term))
+                    .max().unwrap_or(0);
+                let low = self.nodes.iter().enumerate().filter(|(i, _)| self.alive[*i])
+                    .map(|(_, n)| n.current_term).min().unwrap_or(0);
+                if low > logged + 1 {
+                    let d = low - logged - 1;
+                    for (i, n) in self.nodes.iter_mut().enumerate() {
+                        if self.alive[i] { n.current_term -= d; }
+                    }
+                }
+            } else {
+                let alive = self.alive;
+                self.net.retain(|m| alive[m.to as usize - 1]);
+                if c.restarts == 0 || c.keep {
+                    // Terms never go backwards here, so these can only ever be ignored:
+                    // responses older than the receiver's term, refused votes that carry no
+                    // newer term, and votes for an election the receiver has already left.
+                    let at: Vec<(u64, RaftRole)> = self.nodes.iter().map(|n| (n.current_term, n.role)).collect();
+                    self.net.retain(|m| {
+                        let (term, role) = at[m.to as usize - 1];
+                        match &m.rpc {
+                            RaftRpc::RequestVoteResp { term: t, vote_granted } =>
+                                *t > term || (*t == term && *vote_granted && role == RaftRole::Candidate),
+                            RaftRpc::AppendEntriesResp { term: t, .. }
+                            | RaftRpc::InstallSnapshotResp { term: t, .. } => *t >= term,
+                            _ => true,
+                        }
+                    });
+                }
+                self.net.sort_by_cached_key(|m| { let mut w = Vec::new(); put_msg(m, &mut w); w });
+                self.net.dedup();
+            }
+        }
+
+        /// Bit 1 two live leaders share a term. Bit 2 logs disagree below a matching entry.
+        /// Bit 4 replicas applied different values. Bit 8 application skipped an index.
+        /// Bit 16 a leader with the highest term lacks an applied entry.
+        fn faults(&self) -> i64 {
+            let mut f = 0;
+            let live: Vec<usize> = (0..N).filter(|i| self.alive[*i]).collect();
+            for &i in &live {
+                for &j in &live {
+                    if i >= j { continue; }
+                    let (a, b) = (&self.nodes[i], &self.nodes[j]);
+                    if a.role == RaftRole::Leader && b.role == RaftRole::Leader && a.current_term == b.current_term {
+                        f |= 1;
+                    }
+                    let mut agree = false;
+                    for x in a.log.iter().rev() {
+                        if let Some(y) = b.log.iter().find(|y| y.index == x.index) {
+                            if x.term == y.term { agree = true; }
+                            if agree && x != y { f |= 2; }
+                        }
+                    }
+                }
+            }
+            if self.bad & 1 != 0 { f |= 4; }
+            if self.bad & 2 != 0 { f |= 8; }
+            let top = live.iter().map(|&i| self.nodes[i].current_term).max().unwrap_or(0);
+            for &i in &live {
+                let n = &self.nodes[i];
+                if n.role == RaftRole::Leader && n.current_term == top {
+                    for (k, v) in self.chosen.iter().enumerate() {
+                        let idx = k as u64 + 1;
+                        let have = if idx <= n.snapshot_last_index { n.snapshot_data.get(k) }
+                                   else { n.log.get((idx - n.snapshot_last_index - 1) as usize).map(|e| &e.data[0]) };
+                        if have != Some(v) { f |= 16; }
+                    }
+                }
+            }
+            f
+        }
+
+        // Layout (documented in decode.py): faults, left[8], isolated, outage, chosen,
+        // then per node, then the network.
+        fn words(&self) -> Vec<i64> {
+            let mut w = vec![self.faults(), self.bad];
+            w.extend(self.left);
+            w.push(self.isolated);
+            w.push(self.outage);
+            w.push(self.chosen.len() as i64);
+            w.extend(self.chosen.iter().map(|b| *b as i64));
+            for (i, n) in self.nodes.iter().enumerate() {
+                w.push(self.alive[i] as i64);
+                w.push(match n.role { RaftRole::Follower => 0, RaftRole::Candidate => 1, RaftRole::Leader => 2 });
+                w.push(n.current_term as i64);
+                w.push(n.voted_for.unwrap_or(0) as i64);
+                w.push(n.commit_index as i64);
+                w.push(n.last_applied as i64);
+                w.push(n.election_elapsed as i64);
+                w.push(n.heartbeat_elapsed as i64);
+                w.push(n.votes_granted.iter().map(|v| 1i64 << (*v - 1)).sum());
+                for p in 1..=3u64 { w.push(n.next_index.get(&p).copied().unwrap_or(0) as i64); }
+                for p in 1..=3u64 { w.push(n.match_index.get(&p).copied().unwrap_or(0) as i64); }
+                w.push(n.snapshot_last_index as i64);
+                w.push(n.snapshot_last_term as i64);
+                w.push(n.snapshot_data.len() as i64);
+                w.extend(n.snapshot_data.iter().map(|b| *b as i64));
+                w.push(n.log.len() as i64);
+                for e in &n.log { w.push(e.term as i64); w.push(e.data[0] as i64); }
+                w.push(self.applied[i].len() as i64);
+                w.extend(self.applied[i].iter().map(|b| *b as i64));
+            }
+            w.push(self.net.len() as i64);
+            for m in &self.net { put_msg(m, &mut w); }
+            w
+        }
+
+        pub fn load(c: &Cfg, words: &[i64]) -> World {
+            let mut r = Rd::new(words);
+            let mut s = World::start(c);
+            r.n();
+            s.bad = r.n();
+            for k in 0..8 { s.left[k] = r.n(); }
+            s.isolated = r.n();
+            s.outage = r.n();
+            s.chosen = r.bytes();
+            for i in 0..N {
+                s.alive[i] = r.b();
+                let n = &mut s.nodes[i];
+                n.role = match r.n() { 0 => RaftRole::Follower, 1 => RaftRole::Candidate, _ => RaftRole::Leader };
+                n.current_term = r.u();
+                n.voted_for = match r.u() { 0 => None, v => Some(v) };
+                n.commit_index = r.u();
+                n.last_applied = r.u();
+                n.election_elapsed = r.n() as u32;
+                n.heartbeat_elapsed = r.n() as u32;
+                let votes = r.n();
+                n.votes_granted = (1..=3u64).filter(|v| votes & (1 << (v - 1)) != 0).collect::<BTreeSet<NodeId>>();
+                let mut next = BTreeMap::new();
+                let mut mat = BTreeMap::new();
+                for p in 1..=3u64 { next.insert(p, r.u()); }
+                for p in 1..=3u64 { mat.insert(p, r.u()); }
+                if n.role == RaftRole::Leader { n.next_index = next; n.match_index = mat; }
+                n.snapshot_last_index = r.u();
+                n.snapshot_last_term = r.u();
+                n.snapshot_data = r.bytes();
+                let k = r.n();
+                for e in 0..k as u64 {
+                    n.log.push(LogEntry { index: n.snapshot_last_index + 1 + e, term: r.u(), data: vec![r.n() as u8] });
+                }
+                s.applied[i] = r.bytes();
+            }
+            let k = r.n();
+            for _ in 0..k { let m = r.msg(); s.net.push(m); }
+            assert!(r.at == words.len());
+            s
+        }
+
+        fn choose(&mut self, idx: usize, v: u8) {
+            if idx < self.chosen.len() {
+                if self.chosen[idx] != v { self.bad |= 1; }
+            } else if idx == self.chosen.len() {
+                self.chosen.push(v);
+            } else {
+                self.bad |= 2;
+            }
+        }
+
+        /// Feed a node's outputs to its application and return its messages.
+        fn outputs(&mut self, i: usize) -> Vec<RaftMessage> {
+            let mut out = Vec::new();
+            for o in self.nodes[i].drain_outputs() {
+                match o {
+                    RaftOutput::Send(m) => out.push(m),
+                    RaftOutput::Committed(e) => {
+                        if e.index as usize != self.applied[i].len() + 1 { self.bad |= 2; }
+                        self.applied[i].push(e.data[0]);
+                        self.choose(e.index as usize - 1, e.data[0]);
+                    }
+                    RaftOutput::SnapshotInstalled { data, .. } => {
+                        for (k, v) in data.iter().enumerate() { self.choose(k, *v); }
+                        self.applied[i] = data;
+                    }
+                }
+            }
+            out
+        }
+
+        /// After an API call: async leaves messages in flight. Timed delivers all of
+        /// them in FIFO order until quiet, as the crate's own SimCluster::pump does.
+        fn settle(&mut self, c: &Cfg, mute: u64) {
+            if !c.timed {
+                for i in 0..N { let ms = self.outputs(i); self.net.extend(ms); }
+                return;
+            }
+            let mut q: VecDeque<RaftMessage> = VecDeque::new();
+            for i in 0..N { let ms = self.outputs(i); q.extend(ms); }
+            while let Some(m) = q.pop_front() {
+                let cut = self.isolated as u64;
+                let to = m.to as usize - 1;
+                if m.from == cut || m.to == cut || m.from == mute || !self.alive[to] { continue; }
+                self.nodes[to].step(m);
+                let ms = self.outputs(to);
+                q.extend(ms);
+            }
+        }
+
+        fn restart(&mut self, c: &Cfg, i: usize) {
+            let old = std::mem::replace(&mut self.nodes[i], c.node(i));
+            self.applied[i].clear();
+            if c.keep {
+                // What a caller could do if the crate exposed its persistent fields.
+                let n = &mut self.nodes[i];
+                n.current_term = old.current_term;
+                n.voted_for = old.voted_for;
+                n.snapshot_last_index = old.snapshot_last_index;
+                n.snapshot_last_term = old.snapshot_last_term;
+                n.snapshot_data = old.snapshot_data.clone();
+                n.log = old.log.clone();
+                n.commit_index = old.snapshot_last_index;
+                n.last_applied = old.snapshot_last_index;
+                self.applied[i] = old.snapshot_data;
+            }
+        }
+    }
+
+    pub fn successors(c: &Cfg, words: &[i64]) -> Vec<(String, Vec<i64>)> {
+        let mut rows: Vec<(String, Vec<i64>)> = Vec::new();
+        let s = World::load(c, words);
+        let mut go = |name: String, f: &mut dyn FnMut(&mut World)| {
+            let mut t = World::load(c, words);
+            f(&mut t);
+            t.canon(c);
+            rows.push((name, t.words()));
+        };
+        let quiet = s.net.is_empty();
+        if c.timed {
+            if s.isolated == 0 || s.outage < c.outage {
+                for mute in 0..=N as u64 {
+                    if mute > 0 && (s.left[3] == 0 || s.isolated != 0 || !s.alive[mute as usize - 1]) { continue; }
+                    let name = if mute == 0 { "tick".to_string() } else { format!("tick-losing-sends-of-{mute}") };
+                    go(name, &mut |t| {
+                        if mute > 0 { t.left[3] -= 1; }
+                        if t.isolated != 0 { t.outage += 1; }
+                        for i in 0..N { if t.alive[i] { t.nodes[i].tick(); } }
+                        t.settle(c, mute);
+                    });
+                }
+            }
+            if s.isolated != 0 {
+                go("heal".to_string(), &mut |t| { t.isolated = 0; t.outage = 0; });
+            } else if s.left[7] > 0 {
+                for i in 0..N {
+                    if s.alive[i] { go(format!("isolate-{}", i + 1), &mut |t| { t.left[7] -= 1; t.isolated = i as i64 + 1; }); }
+                }
+            }
+        }
+        for i in 0..N {
+            if !s.alive[i] { continue; }
+            let id = i + 1;
+            let n = &s.nodes[i];
+            let leads = n.role == RaftRole::Leader;
+            if !c.timed && !leads && s.left[0] > 0 {
+                go(format!("timeout-{id}"), &mut |t| {
+                    t.left[0] -= 1;
+                    let term = t.nodes[i].current_term;
+                    while t.nodes[i].current_term == term { t.nodes[i].tick(); }
+                    t.settle(c, 0);
+                });
+            }
+            if !c.timed && leads && quiet {
+                go(format!("heartbeat-{id}"), &mut |t| {
+                    for _ in 0..c.heartbeat { t.nodes[i].tick(); }
+                    t.settle(c, 0);
+                });
+            }
+            if leads && s.left[1] > 0 {
+                for mute in 0..=N as u64 {
+                    // Timed only: the burst after a proposal can also lose one node's sends.
+                    if mute > 0 && (!c.timed || s.left[3] == 0 || s.isolated != 0 || !s.alive[mute as usize - 1]) { continue; }
+                    let name = if mute == 0 { format!("propose-{id}") } else { format!("propose-{id}-losing-sends-of-{mute}") };
+                    go(name, &mut |t| {
+                        let v = (c.proposals - t.left[1] + 1) as u8;
+                        t.left[1] -= 1;
+                        if mute > 0 { t.left[3] -= 1; }
+                        t.nodes[i].propose(vec![v]).unwrap();
+                        t.settle(c, mute);
+                    });
+                }
+            }
+            if s.left[2] > 0 && n.commit_index > n.snapshot_last_index {
+                go(format!("compact-{id}"), &mut |t| {
+                    t.left[2] -= 1;
+                    let at = t.nodes[i].commit_index;
+                    let data = t.applied[i].clone();
+                    assert!(data.len() as u64 == at);
+                    assert!(t.nodes[i].compact_to_snapshot(at, data));
+                    t.settle(c, 0);
+                });
+            }
+            if s.left[5] > 0 {
+                go(format!("restart-{id}"), &mut |t| { t.left[5] -= 1; t.restart(c, i); });
+            }
+            if s.left[6] > 0 {
+                go(format!("stop-{id}"), &mut |t| { t.left[6] -= 1; t.alive[i] = false; });
+            }
+        }
+        for k in 0..s.net.len() {
+            let m = &s.net[k];
+            let tag = format!("{}-{}to{}", match m.rpc {
+                RaftRpc::RequestVote { .. } => "RequestVote",
+                RaftRpc::RequestVoteResp { .. } => "VoteResp",
+                RaftRpc::AppendEntries { .. } => "AppendEntries",
+                RaftRpc::AppendEntriesResp { .. } => "AppendResp",
+                RaftRpc::InstallSnapshot { .. } => "InstallSnapshot",
+                RaftRpc::InstallSnapshotResp { .. } => "SnapshotResp",
+            }, m.from, m.to);
+            for (verb, slot) in [("deliver", 8usize), ("duplicate", 4), ("drop", 3)] {
+                if slot < 8 && s.left[slot] == 0 { continue; }
+                go(format!("{verb}-{tag}#{k}"), &mut |t| {
+                    let m = if slot == 4 { t.net[k].clone() } else { t.net.remove(k) };
+                    if slot < 8 { t.left[slot] -= 1; }
+                    if slot != 3 {
+                        let to = m.to as usize - 1;
+                        t.nodes[to].step(m);
+                        t.settle(c, 0);
+                    }
+                });
+            }
+        }
+        rows
+    }
+
+    pub fn roundtrip(c: &Cfg, words: &[i64]) -> Vec<i64> { World::load(c, words).words() }
+
+    pub fn initial(c: &Cfg) -> Vec<i64> {
+        let mut w = World::start(c);
+        w.canon(c);
+        w.words()
+    }
+}
+
+fn mc_show(w: &[i64]) -> String {
+    w.iter().map(|v| v.to_string()).collect::<Vec<String>>().join(" ")
+}
+
+// `start P..` and `step P.. W..` follow stateright-frontends/rattle/README.md.
+// `serve P..` answers one state per stdin line with the same counted rows, so a
+// large graph does not need a process per state.
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let command = args.next().unwrap();
+    let words: Vec<i64> = args.map(|a| a.parse::<i64>().unwrap()).collect();
+    let cfg = mc::Cfg::parse(&words[..mc::PARAMS]);
+    if command == "start" {
+        println!("1");
+        println!("@ {}", mc_show(&mc::initial(&cfg)));
+        return;
+    }
+    let reply = |state: &[i64]| {
+        let rows = mc::successors(&cfg, state);
+        let mut text = format!("{}\n", rows.len());
+        for (name, target) in rows {
+            text.push_str(&format!("{} {}\n", name, mc_show(&target)));
+        }
+        text
+    };
+    if command == "step" {
+        print!("{}", reply(&words[mc::PARAMS..]));
+        return;
+    }
+    let echo = command == "roundtrip"; // self-test: decode a state and encode it again
+    assert!(echo || command == "serve");
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { return; }
+        let state: Vec<i64> = line.split_whitespace().map(|a| a.parse::<i64>().unwrap()).collect();
+        if echo { println!("{}", mc_show(&mc::roundtrip(&cfg, &state))); } else { print!("{}", reply(&state)); }
+        std::io::Write::flush(&mut std::io::stdout()).unwrap();
+    }
+}

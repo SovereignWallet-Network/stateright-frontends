@@ -1,5 +1,6 @@
 """Run installed-language harnesses against both real checkers and a faulty peer."""
 
+import itertools
 import json
 import os
 import subprocess
@@ -73,13 +74,20 @@ def validate(stdout, backend, mode, n, limit):
 
 def matrix():
     count = paired = 0
+    # Limits, traces and verdicts must not depend on the block size.
+    sizes = itertools.cycle([None, "1", "2", "3", "7"])
     for mode in ("Terminal", "Tlc"):
         for n, limit in [(1, 0), (4, 9), (4, 8)]:
             for language, cmd in PROGRAMS.items():
                 outputs = []
                 for backend in BACKENDS:
                     args = [*cmd, backend, mode, str(n), str(limit)]
-                    p = subprocess.run(args, capture_output=True, text=True, timeout=45)
+                    env = dict(os.environ)
+                    if size := next(sizes):
+                        env["SR_BATCH"] = size
+                    p = subprocess.run(
+                        args, env=env, capture_output=True, text=True, timeout=45
+                    )
                     assert not p.returncode, (args, p.stderr)
                     try:
                         outputs.append(validate(p.stdout, backend, mode, n, limit))
@@ -104,12 +112,13 @@ import json, os, sys
 q=json.loads(input())
 mode=os.environ["FAULT"]
 if mode=='exit': sys.exit(3)
-msg=dict(version="stateright/1",backend="stateright-tl",
+msg=dict(version=q["version"],backend="stateright-tl",
          complete=dict(states=1,edges=1,depth=0),
          results=[dict(verdict="Inconclusive",reason="stub") for x in q["queries"]])
 if mode=="version":msg["version"]="unknown"
 if mode=="backend":msg["backend"]="stateright"
-if mode=="expand":msg["expand"]=999
+if mode=="expand":msg.update(expand=999,count=1)
+if mode=="empty":msg.update(expand=0,count=0)
 if mode=="stats":msg["complete"]["states"]=77
 if mode=="count":msg["results"].pop()
 if mode=="verdict":msg["results"][0]={"verdict":"Violated"}
@@ -124,6 +133,7 @@ if mode=="late-exit":sys.exit(5)
                 "version",
                 "backend",
                 "expand",
+                "empty",
                 "stats",
                 "count",
                 "verdict",

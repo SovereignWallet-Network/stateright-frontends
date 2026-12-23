@@ -1,0 +1,241 @@
+
+### valid request | literal close
+    {'right_host': 1, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 1, 'purge': 0}
+  [stateright-tl] 20 states 33 edges: Verified, Verified, Verified, Witness
+  [stateright] 20 states 33 edges: Verified, Verified, Verified, Witness
+
+### valid request | literal close
+    {'right_host': 1, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 1, 'purge': 1}
+  [stateright-tl] 20 states 33 edges: Verified, Verified, Verified, Witness
+  [stateright] 20 states 33 edges: Verified, Verified, Verified, Witness
+
+### valid request | literal close
+    {'right_host': 1, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 0, 'purge': 0}
+  [stateright-tl] 20 states 33 edges: Verified, Verified, Verified, Witness
+  [stateright] 20 states 33 edges: Verified, Verified, Verified, Witness
+
+### valid request | literal close
+    {'right_host': 1, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 0, 'purge': 1}
+  [stateright-tl] 20 states 33 edges: Verified, Verified, Verified, Witness
+  [stateright] 20 states 33 edges: Verified, Verified, Verified, Witness
+
+### valid request | lingering close
+    {'right_host': 1, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 1, 'purge': 0}
+  [stateright-tl] 21 states 34 edges: Verified, Verified, Verified, Witness
+  [stateright] 21 states 34 edges: Verified, Verified, Verified, Witness
+
+### valid request | lingering close
+    {'right_host': 1, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 1, 'purge': 1}
+  [stateright-tl] 21 states 34 edges: Verified, Verified, Verified, Witness
+  [stateright] 21 states 34 edges: Verified, Verified, Verified, Witness
+
+### valid request | lingering close
+    {'right_host': 1, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 0, 'purge': 0}
+  [stateright-tl] 21 states 34 edges: Verified, Verified, Verified, Witness
+  [stateright] 21 states 34 edges: Verified, Verified, Verified, Witness
+
+### valid request | lingering close
+    {'right_host': 1, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 0, 'purge': 1}
+  [stateright-tl] 21 states 34 edges: Verified, Verified, Verified, Witness
+  [stateright] 21 states 34 edges: Verified, Verified, Verified, Witness
+
+### refused, body fits in the socket buffer | literal close
+    {'right_host': 0, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 1, 'purge': 0}
+  [stateright-tl] 52 states 102 edges: Verified, Verified, Verified, Witness
+  [stateright] 52 states 102 edges: Verified, Verified, Verified, Witness
+
+### refused, body fits in the socket buffer | literal close
+    {'right_host': 0, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 1, 'purge': 1}
+  [stateright-tl] 56 states 105 edges: Violated, Verified, Verified, Witness
+    a fully written answer is never lost:
+      client-writes                    client read    wrote  96 read   0 | server read       read   0 wrote   0/  0 socket open
+      server-reads                     client read    wrote  96 read   0 | server failed     read  96 wrote   0/142 socket open
+      client-writes                    client read    wrote 115 read   0 | server failed     read  96 wrote   0/142 socket open
+      server-writes                    client read    wrote 115 read   0 | server failed     read  96 wrote  48/142 socket open
+      client-reads                     client read    wrote 115 read  48 | server failed     read  96 wrote  48/142 socket open
+      server-writes                    client read    wrote 115 read  48 | server failed     read  96 wrote 142/142 socket open
+      server-closes-with-unread-input  client read    wrote 115 read  48 | server failed     read 115 wrote 142/142 socket closed RST-in-flight
+      reset-arrives                    client read    wrote 115 read  48 | server failed     read 115 wrote 142/142 socket closed RST answer-discarded
+      client-reads-end                 client failed  wrote 115 read  48 | server failed     read 115 wrote 142/142 socket closed RST answer-discarded
+  [stateright] 56 states 105 edges: Violated, Verified, Verified, Witness
+
+### refused, body fits in the socket buffer | literal close
+    {'right_host': 0, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 0, 'purge': 0}
+  [stateright-tl] 52 states 102 edges: Verified, Verified, Verified, Witness
+  [stateright] 52 states 102 edges: Verified, Verified, Verified, Witness
+
+### refused, body fits in the socket buffer | literal close
+    {'right_host': 0, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 0, 'purge': 1}
+  [stateright-tl] 56 states 105 edges: Violated, Verified, Verified, Witness
+    a fully written answer is never lost:
+      client-writes                    client read    wrote  96 read   0 | server read       read   0 wrote   0/  0 socket open
+      server-reads                     client read    wrote  96 read   0 | server failed     read  96 wrote   0/142 socket open
+      client-writes                    client read    wrote 115 read   0 | server failed     read  96 wrote   0/142 socket open
+      server-writes                    client read    wrote 115 read   0 | server failed     read  96 wrote  48/142 socket open
+      client-reads                     client read    wrote 115 read  48 | server failed     read  96 wrote  48/142 socket open
+      server-writes                    client read    wrote 115 read  48 | server failed     read  96 wrote 142/142 socket open
+      server-closes-with-unread-input  client read    wrote 115 read  48 | server failed     read 115 wrote 142/142 socket closed RST-in-flight
+      reset-arrives                    client read    wrote 115 read  48 | server failed     read 115 wrote 142/142 socket closed RST answer-discarded
+      client-reads-end                 client failed  wrote 115 read  48 | server failed     read 115 wrote 142/142 socket closed RST answer-discarded
+  [stateright] 56 states 105 edges: Violated, Verified, Verified, Witness
+
+### refused, body fits in the socket buffer | lingering close
+    {'right_host': 0, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 1, 'purge': 0}
+  [stateright-tl] 55 states 105 edges: Verified, Verified, Verified, Witness
+  [stateright] 55 states 105 edges: Verified, Verified, Verified, Witness
+
+### refused, body fits in the socket buffer | lingering close
+    {'right_host': 0, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 1, 'purge': 1}
+  [stateright-tl] 55 states 105 edges: Verified, Verified, Verified, Witness
+  [stateright] 55 states 105 edges: Verified, Verified, Verified, Witness
+
+### refused, body fits in the socket buffer | lingering close
+    {'right_host': 0, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 0, 'purge': 0}
+  [stateright-tl] 55 states 105 edges: Verified, Verified, Verified, Witness
+  [stateright] 55 states 105 edges: Verified, Verified, Verified, Witness
+
+### refused, body fits in the socket buffer | lingering close
+    {'right_host': 0, 'body': 40, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 0, 'purge': 1}
+  [stateright-tl] 55 states 105 edges: Verified, Verified, Verified, Witness
+  [stateright] 55 states 105 edges: Verified, Verified, Verified, Witness
+
+### refused, body does not fit | literal close
+    {'right_host': 0, 'body': 200, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 1, 'purge': 0}
+  [stateright-tl] 150 states 334 edges: Verified, Verified, Verified, Witness
+  [stateright] 150 states 334 edges: Verified, Verified, Verified, Witness
+
+### refused, body does not fit | literal close
+    {'right_host': 0, 'body': 200, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 1, 'purge': 1}
+  [stateright-tl] 188 states 360 edges: Violated, Verified, Verified, Witness
+    a fully written answer is never lost:
+      client-writes                    client read    wrote  96 read   0 | server read       read   0 wrote   0/  0 socket open
+      server-reads                     client read    wrote  96 read   0 | server failed     read  96 wrote   0/142 socket open
+      client-writes                    client read    wrote 144 read   0 | server failed     read  96 wrote   0/142 socket open
+      server-writes                    client read    wrote 144 read   0 | server failed     read  96 wrote  48/142 socket open
+      client-reads                     client read    wrote 144 read  48 | server failed     read  96 wrote  48/142 socket open
+      server-writes                    client read    wrote 144 read  48 | server failed     read  96 wrote 142/142 socket open
+      server-closes-with-unread-input  client read    wrote 144 read  48 | server failed     read 144 wrote 142/142 socket closed RST-in-flight
+      reset-arrives                    client read    wrote 144 read  48 | server failed     read 144 wrote 142/142 socket closed RST answer-discarded
+      client-reads-end                 client failed  wrote 144 read  48 | server failed     read 144 wrote 142/142 socket closed RST answer-discarded
+  [stateright] 188 states 360 edges: Violated, Verified, Verified, Witness
+
+### refused, body does not fit | literal close
+    {'right_host': 0, 'body': 200, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 0, 'purge': 0}
+  [stateright-tl] 150 states 329 edges: Violated, Verified, Verified, Witness
+    a fully written answer is never lost:
+      client-writes                    client read    wrote  96 read   0 | server read       read   0 wrote   0/  0 socket open
+      server-reads                     client read    wrote  96 read   0 | server failed     read  96 wrote   0/142 socket open
+      client-writes                    client read    wrote 144 read   0 | server failed     read  96 wrote   0/142 socket open
+      server-writes                    client read    wrote 144 read   0 | server failed     read  96 wrote  48/142 socket open
+      client-reads                     client read    wrote 144 read  48 | server failed     read  96 wrote  48/142 socket open
+      server-writes                    client read    wrote 144 read  48 | server failed     read  96 wrote 142/142 socket open
+      server-closes-with-unread-input  client read    wrote 144 read  48 | server failed     read 144 wrote 142/142 socket closed RST-in-flight
+      reset-arrives                    client read    wrote 144 read  48 | server failed     read 144 wrote 142/142 socket closed RST
+      client-write-fails               client failed  wrote 144 read  48 | server failed     read 144 wrote 142/142 socket closed RST
+  [stateright] 150 states 329 edges: Violated, Verified, Verified, Witness
+
+### refused, body does not fit | literal close
+    {'right_host': 0, 'body': 200, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 0, 'purge': 1}
+  [stateright-tl] 178 states 350 edges: Violated, Verified, Verified, Witness
+    a fully written answer is never lost:
+      client-writes                    client read    wrote  96 read   0 | server read       read   0 wrote   0/  0 socket open
+      server-reads                     client read    wrote  96 read   0 | server failed     read  96 wrote   0/142 socket open
+      client-writes                    client read    wrote 144 read   0 | server failed     read  96 wrote   0/142 socket open
+      server-writes                    client read    wrote 144 read   0 | server failed     read  96 wrote  48/142 socket open
+      client-reads                     client read    wrote 144 read  48 | server failed     read  96 wrote  48/142 socket open
+      server-writes                    client read    wrote 144 read  48 | server failed     read  96 wrote 142/142 socket open
+      server-closes-with-unread-input  client read    wrote 144 read  48 | server failed     read 144 wrote 142/142 socket closed RST-in-flight
+      reset-arrives                    client read    wrote 144 read  48 | server failed     read 144 wrote 142/142 socket closed RST answer-discarded
+      client-write-fails               client failed  wrote 144 read  48 | server failed     read 144 wrote 142/142 socket closed RST answer-discarded
+  [stateright] 178 states 350 edges: Violated, Verified, Verified, Witness
+
+### refused, body does not fit | lingering close
+    {'right_host': 0, 'body': 200, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 1, 'purge': 0}
+  [stateright-tl] 159 states 378 edges: Verified, Verified, Verified, Witness
+  [stateright] 159 states 378 edges: Verified, Verified, Verified, Witness
+
+### refused, body does not fit | lingering close
+    {'right_host': 0, 'body': 200, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 1, 'purge': 1}
+  [stateright-tl] 159 states 378 edges: Verified, Verified, Verified, Witness
+  [stateright] 159 states 378 edges: Verified, Verified, Verified, Witness
+
+### refused, body does not fit | lingering close
+    {'right_host': 0, 'body': 200, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 0, 'purge': 0}
+  [stateright-tl] 159 states 378 edges: Verified, Verified, Verified, Witness
+  [stateright] 159 states 378 edges: Verified, Verified, Verified, Witness
+
+### refused, body does not fit | lingering close
+    {'right_host': 0, 'body': 200, 'extra': 0, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 0, 'purge': 1}
+  [stateright-tl] 159 states 378 edges: Verified, Verified, Verified, Witness
+  [stateright] 159 states 378 edges: Verified, Verified, Verified, Witness
+
+### valid request, then trailing bytes | literal close
+    {'right_host': 1, 'body': 40, 'extra': 2, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 1, 'purge': 0}
+  [stateright-tl] 50 states 92 edges: Verified, Verified, Verified, Witness
+  [stateright] 50 states 92 edges: Verified, Verified, Verified, Witness
+
+### valid request, then trailing bytes | literal close
+    {'right_host': 1, 'body': 40, 'extra': 2, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 1, 'purge': 1}
+  [stateright-tl] 54 states 95 edges: Violated, Verified, Verified, Witness
+    a fully written answer is never lost:
+      client-writes                    client read    wrote  48 read   0 | server read       read   0 wrote   0/  0 socket open
+      server-reads                     client read    wrote  48 read   0 | server read       read  48 wrote   0/  0 socket open
+      client-writes                    client read    wrote 115 read   0 | server read       read  48 wrote   0/  0 socket open
+      server-reads                     client read    wrote 115 read   0 | server dispatched read 115 wrote   0/  0 socket open
+      client-writes                    client read    wrote 117 read   0 | server dispatched read 115 wrote   0/  0 socket open
+      application-answers              client read    wrote 117 read   0 | server responding read 115 wrote   0/ 96 socket open
+      server-writes                    client read    wrote 117 read   0 | server closed     read 115 wrote  96/ 96 socket open
+      server-closes-with-unread-input  client read    wrote 117 read   0 | server closed     read 117 wrote  96/ 96 socket closed RST-in-flight
+      reset-arrives                    client read    wrote 117 read   0 | server closed     read 117 wrote  96/ 96 socket closed RST answer-discarded
+      client-reads-end                 client failed  wrote 117 read   0 | server closed     read 117 wrote  96/ 96 socket closed RST answer-discarded
+  [stateright] 54 states 95 edges: Violated, Verified, Verified, Witness
+
+### valid request, then trailing bytes | literal close
+    {'right_host': 1, 'body': 40, 'extra': 2, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 0, 'purge': 0}
+  [stateright-tl] 50 states 92 edges: Verified, Verified, Verified, Witness
+  [stateright] 50 states 92 edges: Verified, Verified, Verified, Witness
+
+### valid request, then trailing bytes | literal close
+    {'right_host': 1, 'body': 40, 'extra': 2, 'chunk': 48, 'cap': 96, 'linger': 0, 'keep_reading': 0, 'purge': 1}
+  [stateright-tl] 54 states 95 edges: Violated, Verified, Verified, Witness
+    a fully written answer is never lost:
+      client-writes                    client read    wrote  48 read   0 | server read       read   0 wrote   0/  0 socket open
+      server-reads                     client read    wrote  48 read   0 | server read       read  48 wrote   0/  0 socket open
+      client-writes                    client read    wrote 115 read   0 | server read       read  48 wrote   0/  0 socket open
+      server-reads                     client read    wrote 115 read   0 | server dispatched read 115 wrote   0/  0 socket open
+      client-writes                    client read    wrote 117 read   0 | server dispatched read 115 wrote   0/  0 socket open
+      application-answers              client read    wrote 117 read   0 | server responding read 115 wrote   0/ 96 socket open
+      server-writes                    client read    wrote 117 read   0 | server closed     read 115 wrote  96/ 96 socket open
+      server-closes-with-unread-input  client read    wrote 117 read   0 | server closed     read 117 wrote  96/ 96 socket closed RST-in-flight
+      reset-arrives                    client read    wrote 117 read   0 | server closed     read 117 wrote  96/ 96 socket closed RST answer-discarded
+      client-reads-end                 client failed  wrote 117 read   0 | server closed     read 117 wrote  96/ 96 socket closed RST answer-discarded
+  [stateright] 54 states 95 edges: Violated, Verified, Verified, Witness
+
+### valid request, then trailing bytes | lingering close
+    {'right_host': 1, 'body': 40, 'extra': 2, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 1, 'purge': 0}
+  [stateright-tl] 53 states 95 edges: Verified, Verified, Verified, Witness
+  [stateright] 53 states 95 edges: Verified, Verified, Verified, Witness
+
+### valid request, then trailing bytes | lingering close
+    {'right_host': 1, 'body': 40, 'extra': 2, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 1, 'purge': 1}
+  [stateright-tl] 53 states 95 edges: Verified, Verified, Verified, Witness
+  [stateright] 53 states 95 edges: Verified, Verified, Verified, Witness
+
+### valid request, then trailing bytes | lingering close
+    {'right_host': 1, 'body': 40, 'extra': 2, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 0, 'purge': 0}
+  [stateright-tl] 53 states 95 edges: Verified, Verified, Verified, Witness
+  [stateright] 53 states 95 edges: Verified, Verified, Verified, Witness
+
+### valid request, then trailing bytes | lingering close
+    {'right_host': 1, 'body': 40, 'extra': 2, 'chunk': 48, 'cap': 96, 'linger': 1, 'keep_reading': 0, 'purge': 1}
+  [stateright-tl] 53 states 95 edges: Verified, Verified, Verified, Witness
+  [stateright] 53 states 95 edges: Verified, Verified, Verified, Witness
+
+All 32 configurations gave the expected verdicts on both engines. Answer lost in:
+  refused, body fits in the socket buffer | linger=0 keep_reading=1 reset_discards=1
+  refused, body fits in the socket buffer | linger=0 keep_reading=0 reset_discards=1
+  refused, body does not fit | linger=0 keep_reading=1 reset_discards=1
+  refused, body does not fit | linger=0 keep_reading=0 reset_discards=0
+  refused, body does not fit | linger=0 keep_reading=0 reset_discards=1
+  valid request, then trailing bytes | linger=0 keep_reading=1 reset_discards=1
+  valid request, then trailing bytes | linger=0 keep_reading=0 reset_discards=1

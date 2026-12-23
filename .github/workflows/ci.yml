@@ -17,7 +17,10 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-          cache-dependency-path: java/pom.xml
+          # The smoke test pins extra Maven plugins, so it is part of the cache key.
+          cache-dependency-path: |
+            java/pom.xml
+            tests/install.sh
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
@@ -40,13 +43,15 @@ jobs:
           kotlinc -version
       - name: Test adapters, clients, comparisons, Raft and sanitizers
         run: make ci
+      - name: Model-check a mounted React component
+        run: make react
       - name: Exhaustive comparisons, randomized oracle, malformed inputs and TLC
         run: make exhaustive randomized faults tlc
       - name: Smoke test independent installations
         run: |
           mvn --batch-mode -f java/pom.xml install
           mvn --batch-mode -f kotlin/pom.xml install
-          bash tests/install.sh
+          SMOKE_MAVEN_REPO="$HOME/.m2/repository" bash tests/install.sh
       - name: Benchmark all language and backend pairs
         run: |
           export PATH="$PWD/engine/target/release:$PWD/engine-upstream/target/release:$PATH"
@@ -74,12 +79,8 @@ jobs:
           name: libraries
           path: dist/*
           if-no-files-found: error
-      - uses: actions/upload-pages-artifact@v3
-        if: github.ref == 'refs/heads/main' && github.event.repository.private == false
-        with:
-          path: site
   native:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     uses: ./.github/workflows/platforms.yml
   release:
     needs: [check, native]
@@ -114,16 +115,3 @@ jobs:
           mv SHA256SUMS dist/
           gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "Stateright Frontends v$version" --notes-file RELEASE.md
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/go/v$version" -f sha="$GITHUB_SHA"
-  pages:
-    if: github.ref == 'refs/heads/main' && github.event.repository.private == false
-    needs: check
-    runs-on: ubuntu-24.04
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/deploy-pages@v4
-        id: deployment

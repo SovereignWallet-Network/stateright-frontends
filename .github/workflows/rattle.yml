@@ -1,0 +1,51 @@
+name: Rattle conformance
+on:
+  push:
+    paths: ['rattle/**', 'python/**', 'engine/**', 'engine-upstream/**', 'tests/conformance.py', '.github/workflows/rattle.yml']
+  pull_request:
+    paths: ['rattle/**', 'python/**', 'engine/**', 'engine-upstream/**', 'tests/conformance.py', '.github/workflows/rattle.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  channel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: PYTHONPATH="$PWD/python" python3 -m unittest discover -s rattle -v
+      - uses: CS21B043/setup-rattle@243b80176b64ddf5616130a495b682075519e625
+        with:
+          swap-gb: '0'
+          cache-proofs: 'false'
+      - name: Prepare official unproved compiler
+        run: |
+          cd "$RATTLE_WORKSPACE"
+          test "$(git rev-parse HEAD)" = 3237c1496bb7566637d2bacf51c67d8c984d4e56
+          bazel build --jobs=2 --output_groups=code //library/{core,os,access,heap,global,alloc,std}
+      - name: Exercise both engines, fairness, replay and cutoffs
+        run: |
+          cargo build --locked --manifest-path engine/Cargo.toml --bin stateright-engine
+          cargo build --locked --manifest-path engine-upstream/Cargo.toml
+          export PATH="$PWD/engine/target/debug:$PWD/engine-upstream/target/debug:$PATH"
+          export PYTHONPATH="$PWD/python"
+          python3 rattle/check.py
+          python3 rattle/mailbox.py
+      - uses: actions/checkout@v6
+        with:
+          repository: ANRGUSC/rattlec
+          ref: 94e1d9476ae4896a72cad2aee9425feb05a25826
+          path: preview-compiler
+          persist-credentials: false
+      - name: Repeat with guarded workers and exercise a violated precondition
+        run: |
+          python3 -m venv "$RUNNER_TEMP/preview"
+          source "$RUNNER_TEMP/preview/bin/activate"
+          python3 -m pip install ./preview-compiler
+          export PATH="$PWD/engine/target/debug:$PWD/engine-upstream/target/debug:$PATH"
+          export PYTHONPATH="$PWD/python" RATTLE_COMPILER=guarded
+          python3 rattle/check.py
+          python3 rattle/mailbox.py
+          python3 rattle/compare_guards.py

@@ -32,7 +32,7 @@ typedef struct json_object J;
 #define str json_object_new_string
 #define num json_object_new_int
 #define drop json_object_put
-#define VERSION "stateright/1"
+#define VERSION "stateright/2"
 static J *field(J *j, const char *k) { return json_object_object_get(j, k); }
 static const char *text(J *j) {
   return json_object_is_type(j, json_type_string) ? json_object_get_string(j)
@@ -55,12 +55,33 @@ struct predicate {
   void *ctx;
   unsigned flags;
 };
+struct bytes {
+  unsigned char *data;
+  size_t size, room;
+};
+// Distinct byte strings, numbered in first-seen order. Entries never move, so
+// callers can keep a pointer to the data, which is also NUL-terminated.
+struct entry {
+  char *data;
+  size_t size;
+  uint64_t hash;
+};
+struct table {
+  struct entry *entries;
+  uint32_t *slots; // Entry number plus one. Zero is free.
+  size_t count, room, mask;
+};
 struct sr_model {
   sr_next next;
   void *ctx;
   J *initial, *nodes, *queries, *names;
   struct predicate *preds;
-  J *keys, *states, *response;
+  struct table states;
+  // Rows name an action with its truth values by number, and likewise a state.
+  struct table state_kinds, action_kinds;
+  J *new_states, *new_actions; // Kinds the engine has not seen.
+  struct bytes key, body;
+  J *response;
   sr_result *results;
   sr_report report;
   char error[256];
@@ -69,7 +90,6 @@ struct sr_model {
 struct sr_row {
   sr_model *m;
   const char *source;
-  J *actions;
   const sr_hop *expected;
   size_t count;
   int matched, failed;
@@ -99,6 +119,85 @@ sr_model *sr_new(sr_next next, void *ctx) {
   m->names = array();
   return m;
 }
+static int extend(struct bytes *b, const void *data, size_t n) {
+  if (n > b->room - b->size) {
+    size_t room = 2 * b->room + n + 64;
+    void *p = realloc(b->data, room);
+    if (!p)
+      return -1;
+    b->data = p;
+    b->room = room;
+  }
+  if (n)
+    memcpy(b->data + b->size, data, n);
+  b->size += n;
+  return 0;
+}
+static void encode(unsigned char *p, uint32_t v) {
+  for (int i = 0; i < 4; i++)
+    p[i] = (unsigned char)(v >> (8 * i));
+}
+static uint32_t word_at(const unsigned char *p) {
+  return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
+         (uint32_t)p[3] << 24;
+}
+static int extend_word(struct bytes *b, uint32_t v) {
+  unsigned char word[4];
+  encode(word, v);
+  return extend(b, word, sizeof word);
+}
+static void clear(struct table *t) {
+  for (size_t i = 0; i < t->count; i++)
+    free(t->entries[i].data);
+  free(t->entries);
+  free(t->slots);
+  *t = (struct table){0};
+}
+static int grow(struct table *t) {
+  size_t room = t->room ? 2 * t->room : 64;
+  struct entry *e = realloc(t->entries, room * sizeof *e);
+  if (!e)
+    return -1;
+  t->entries = e;
+  uint32_t *slots = calloc(2 * room, sizeof *slots);
+  if (!slots)
+    return -1;
+  free(t->slots);
+  t->slots = slots;
+  t->room = room;
+  t->mask = 2 * room - 1;
+  for (size_t i = 0; i < t->count; i++) {
+    size_t j = e[i].hash & t->mask;
+    while (slots[j])
+      j = (j + 1) & t->mask;
+    slots[j] = (uint32_t)i + 1;
+  }
+  return 0;
+}
+// Return the number of a byte string, adding it if needed, or -1.
+static int number(struct table *t, const void *data, size_t size) {
+  const unsigned char *p = data;
+  uint64_t h = 14695981039346656037u; // FNV-1a
+  for (size_t i = 0; i < size; i++)
+    h = (h ^ p[i]) * 1099511628211u;
+  h ^= h >> 32;
+  if (t->count == t->room && (t->count >= INT_MAX || grow(t)))
+    return -1;
+  size_t j = h & t->mask;
+  for (; t->slots[j]; j = (j + 1) & t->mask) {
+    struct entry *e = t->entries + t->slots[j] - 1;
+    if (e->hash == h && e->size == size && !memcmp(e->data, data, size))
+      return (int)t->slots[j] - 1;
+  }
+  char *copy = malloc(size + 1);
+  if (!copy)
+    return -1;
+  memcpy(copy, data, size);
+  copy[size] = 0;
+  t->entries[t->count] = (struct entry){copy, size, h};
+  t->slots[j] = (uint32_t)++t->count;
+  return (int)t->count - 1;
+}
 static void reset(sr_model *m) {
   for (size_t i = 0; i < m->report.count; i++) {
     const sr_trace *t = m->results[i].trace;
@@ -111,10 +210,16 @@ static void reset(sr_model *m) {
   free(m->results);
   m->results = NULL;
   m->report = (sr_report){0};
-  drop(m->keys);
-  drop(m->states);
   drop(m->response);
-  m->keys = m->states = m->response = NULL;
+  drop(m->new_states);
+  drop(m->new_actions);
+  m->response = m->new_states = m->new_actions = NULL;
+  clear(&m->states);
+  clear(&m->state_kinds);
+  clear(&m->action_kinds);
+  free(m->key.data);
+  free(m->body.data);
+  m->key = m->body = (struct bytes){0};
 }
 void sr_free(sr_model *m) {
   if (!m)
@@ -197,7 +302,7 @@ int sr_query(sr_model *m, const char *name, sr_kind k, int root,
   if (!m)
     return -1;
   if (!name || !*name || (unsigned)k > SR_CTLSTAR || !valid(m, root) ||
-      (k < SR_LTL && !m->preds[root].state) || (n && (!fs || k != SR_LTL)) ||
+      (k < SR_LTL && !m->preds[root].state) || (n && (!fs || k < SR_LTL)) ||
       (k == SR_LTL && (m->preds[root].flags & HAS_QUANTIFIER)) ||
       (k == SR_CTLSTAR && (m->preds[root].flags & (HAS_STEP | NEEDS_PATH))))
     return invalid(m, "invalid query");
@@ -224,26 +329,21 @@ int sr_query(sr_model *m, const char *name, sr_kind k, int root,
   return 0;
 }
 static int intern(sr_model *m, const char *s) {
-  J *id = field(m->keys, s);
-  if (id)
-    return json_object_get_int(id);
-  if (len(m->states) >= INT_MAX)
-    return -1;
-  int i = (int)len(m->states);
-  put(m->keys, s, num(i));
-  append(m->states, str(s));
-  return i;
+  return number(&m->states, s, strlen(s));
 }
 static const char *state(sr_model *m, J *id) {
   int i;
-  if (integer(id, &i) || i < 0 || (size_t)i >= len(m->states))
+  if (integer(id, &i) || i < 0 || (size_t)i >= m->states.count)
     return NULL;
-  return text(at(m->states, (size_t)i));
+  return m->states.entries[i].data;
 }
-static int truth(sr_model *m, J *dest, const char *s, const char *a,
-                 const char *t) {
-  J *values = array();
-  put(dest, "truth", values);
+// Number the atoms that hold on state s, or on its step to t with action a.
+static int kind(sr_model *m, const char *s, const char *a, const char *t) {
+  struct bytes *key = &m->key;
+  uint32_t count = 0;
+  key->size = 0;
+  if (extend_word(key, 0))
+    return -1;
   for (size_t i = 0; i < len(m->nodes); i++) {
     struct predicate p = m->preds[i];
     int b = 0;
@@ -253,10 +353,28 @@ static int truth(sr_model *m, J *dest, const char *s, const char *a,
       b = p.state(p.ctx, s);
     if (b != 0 && b != 1)
       return -1;
-    if (b)
-      append(values, num((int)i));
+    if (b && (count++, extend_word(key, (uint32_t)i)))
+      return -1;
   }
-  return 0;
+  encode(key->data, count);
+  if (a && extend(key, a, strlen(a)))
+    return -1;
+  struct table *kinds = a ? &m->action_kinds : &m->state_kinds;
+  size_t known = kinds->count;
+  int id = number(kinds, key->data, key->size);
+  if (id < 0 || kinds->count == known)
+    return id;
+  J *truth = array();
+  for (uint32_t i = 1; i <= count; i++)
+    append(truth, num((int)word_at(key->data + 4 * i)));
+  if (a) {
+    J *j = obj();
+    put(j, "name", str(a));
+    put(j, "truth", truth);
+    append(m->new_actions, j);
+  } else
+    append(m->new_states, truth);
+  return id;
 }
 int sr_emit(sr_row *r, const char *action, const char *to) {
   if (!r)
@@ -268,14 +386,9 @@ int sr_emit(sr_row *r, const char *action, const char *to) {
     if (h->slot >= 0 && (size_t)h->slot == r->count)
       r->matched = eq(h->action, action) && eq(h->to, to);
   } else {
-    int id = intern(r->m, to);
-    if (id < 0)
-      return r->failed = -1;
-    J *a = obj();
-    append(r->actions, a);
-    put(a, "name", str(action));
-    put(a, "to", num(id));
-    if (truth(r->m, a, r->source, action, to))
+    int id = intern(r->m, to), k = kind(r->m, r->source, action, to);
+    if (id < 0 || k < 0 || extend_word(&r->m->body, (uint32_t)k) ||
+        extend_word(&r->m->body, (uint32_t)id))
       return r->failed = -1;
   }
   r->count++;
@@ -347,7 +460,7 @@ static int decode(sr_model *m, sr_options o) {
     int s, e, d;
     if (integer(field(g, "states"), &s) || integer(field(g, "edges"), &e) ||
         integer(field(g, "depth"), &d) || s <= 0 ||
-        (size_t)s != len(m->states) || e < s || d < 0 || d >= s)
+        (size_t)s != m->states.count || e < s || d < 0 || d >= s)
       return fail(m, "invalid graph stats");
     r->complete = 1;
     r->states = s;
@@ -369,6 +482,8 @@ static int decode(sr_model *m, sr_options o) {
       y->reason = "";
     const char *kind = text(field(at(m->queries, i), "kind"));
     int reach = eq(kind, "reach");
+    // A fair CTL* violation may include a path. Other branching ones do not.
+    int fair = eq(kind, "ctlstar") && len(field(at(m->queries, i), "fair"));
     if (eq(y->verdict, "Inconclusive")) {
       if (j || !*y->reason)
         return fail(m, "missing inconclusive reason");
@@ -385,7 +500,7 @@ static int decode(sr_model *m, sr_options o) {
       t->start = state(m, field(j, "start"));
       if (decode_hops(m, field(j, "prefix"), &t->prefix, &t->prefix_len) ||
           decode_hops(m, field(j, "cycle"), &t->cycle, &t->cycle_len) ||
-          !!t->cycle_len != eq(kind, "ltl"))
+          (t->cycle_len ? !eq(kind, "ltl") && !fair : eq(kind, "ltl")))
         return fail(m, "malformed trace");
       if (sr_replay(m, o.mode, t))
         return -1;
@@ -396,9 +511,8 @@ static int decode(sr_model *m, sr_options o) {
 // A full-duplex socket gives each check a private channel. MSG_NOSIGNAL
 // avoids changing the host program's process-wide SIGPIPE disposition.
 #ifdef _WIN32
-static int send_json(Channel fd, J *msg) {
-  const char *p = json_object_to_json_string_ext(msg, JSON_C_TO_STRING_PLAIN);
-  size_t left = strlen(p);
+static int send_all(Channel fd, const void *data, size_t left) {
+  const char *p = data;
   DWORD sent;
   while (left) {
     if (!WriteFile(fd, p, (DWORD)(left > 65536 ? 65536 : left), &sent, NULL) ||
@@ -407,7 +521,7 @@ static int send_json(Channel fd, J *msg) {
     p += sent;
     left -= sent;
   }
-  return WriteFile(fd, "\n", 1, &sent, NULL) && sent == 1 ? 0 : -1;
+  return 0;
 }
 static int line_read(char **line, size_t *cap, FILE *stream) {
   size_t n = 0;
@@ -436,9 +550,8 @@ static int line_read(char **line, size_t *cap, FILE *stream) {
 #define MSG_NOSIGNAL 0
 #endif
 #endif
-static int send_json(int fd, J *msg) {
-  const char *p = json_object_to_json_string_ext(msg, JSON_C_TO_STRING_PLAIN);
-  size_t left = strlen(p);
+static int send_all(int fd, const void *data, size_t left) {
+  const char *p = data;
   while (left) {
     ssize_t n = send(fd, p, left, MSG_NOSIGNAL);
     if (n < 0 && errno == EINTR)
@@ -448,9 +561,62 @@ static int send_json(int fd, J *msg) {
     p += n;
     left -= n;
   }
-  return send(fd, "\n", 1, MSG_NOSIGNAL) == 1 ? 0 : -1;
+  return 0;
 }
 #endif
+static const char *plain(J *j) {
+  return json_object_to_json_string_ext(j, JSON_C_TO_STRING_PLAIN);
+}
+static int expand(sr_model *m, size_t id) {
+  const char *s = m->states.entries[id].data;
+  sr_row row = {.m = m, .source = s};
+  size_t start = m->body.size;
+  int k = kind(m, s, NULL, NULL);
+  if (k < 0 || extend_word(&m->body, (uint32_t)k) || extend_word(&m->body, 0) ||
+      m->next(m->ctx, s, &row) || row.failed)
+    return -1;
+  encode(m->body.data + start + 4, (uint32_t)row.count);
+  return 0;
+}
+// A block ends early at this many bytes, so large rows do not pile up.
+#define BLOCK_BYTES (1 << 20)
+// Send the row of from and of the known states after it, at most count.
+static int send_rows(sr_model *m, Channel fd, size_t from, size_t count,
+                     size_t *failed_row) {
+  size_t n = 0;
+  m->body.size = 0;
+  for (; n < count && from + n < m->states.count && m->body.size < BLOCK_BYTES;
+       n++) {
+    size_t end = m->body.size;
+    if (from + n == *failed_row || expand(m, from + n)) {
+      if (!n)
+        return fail(m, "state or transition callback failed");
+      // C++ retains the original exception. Never retry this callback.
+      *failed_row = from + n;
+      m->body.size = end;
+      break;
+    }
+  }
+  const char *kinds = "";
+  J *j = NULL;
+  if (len(m->new_states) || len(m->new_actions)) {
+    j = obj();
+    put(j, "states", m->new_states);
+    put(j, "actions", m->new_actions);
+    m->new_states = array();
+    m->new_actions = array();
+    kinds = plain(j);
+  }
+  unsigned char head[12];
+  encode(head, (uint32_t)n);
+  encode(head + 4, (uint32_t)strlen(kinds));
+  encode(head + 8, (uint32_t)(m->body.size / 4));
+  int rc = send_all(fd, head, sizeof head) ||
+           send_all(fd, kinds, strlen(kinds)) ||
+           send_all(fd, m->body.data, m->body.size);
+  drop(j);
+  return rc ? fail(m, "engine write error") : 0;
+}
 static J *request(sr_model *m, sr_options o) {
   J *j = obj(), *initial = array(), *bounds = obj();
   put(j, "initial", initial);
@@ -472,12 +638,14 @@ static J *request(sr_model *m, sr_options o) {
 }
 static int exchange(sr_model *m, sr_options o, FILE *stream, Channel fd) {
   J *req = request(m, o);
-  int rc = send_json(fd, req);
+  const char *line_out = plain(req);
+  int rc = send_all(fd, line_out, strlen(line_out)) || send_all(fd, "\n", 1);
   drop(req);
   if (rc)
     return fail(m, "could not write request");
   char *line = NULL;
   size_t cap = 0;
+  size_t failed_row = SIZE_MAX;
   while (line_read(&line, &cap, stream) > 0) {
     J *msg = json_tokener_parse(line);
     if (!eq(text(field(msg, "version")), VERSION)) {
@@ -491,22 +659,14 @@ static int exchange(sr_model *m, sr_options o, FILE *stream, Channel fd) {
       free(line);
       return 0;
     }
-    const char *s = state(m, id);
+    int from, count;
+    rc = integer(id, &from) || integer(field(msg, "count"), &count) ||
+         from < 0 || (size_t)from >= m->states.count || count < 1;
     drop(msg);
-    if (!s) {
-      free(line);
-      return fail(m, "unknown state");
-    }
-    sr_row row = {.m = m, .source = s, .actions = array()};
-    J *reply = obj();
-    put(reply, "actions", row.actions);
-    rc = truth(m, reply, s, NULL, NULL) || m->next(m->ctx, s, &row) ||
-         row.failed;
     if (rc)
-      fail(m, "state or transition callback failed");
-    else if ((rc = send_json(fd, reply)))
-      fail(m, "engine write error");
-    drop(reply);
+      fail(m, "unknown state or count");
+    else
+      rc = send_rows(m, fd, (size_t)from, (size_t)count, &failed_row);
     if (rc) {
       free(line);
       return -1;
@@ -686,8 +846,8 @@ const sr_report *sr_check(sr_model *m, sr_options o) {
     fail(m, "invalid model or options");
     return NULL;
   }
-  m->keys = obj();
-  m->states = array();
+  m->new_states = array();
+  m->new_actions = array();
   const char *exe = o.engine ? o.engine
                              : (o.backend == SR_BOTH ? "stateright-both"
                                 : o.backend == SR_TL ? "stateright-engine"

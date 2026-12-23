@@ -1,0 +1,177 @@
+
+// Regression tests that use only rattle-raft's public API. Each asserts what a Raft
+// user would expect, so each one fails on the shipped code.
+#[cfg(test)]
+mod liveness_regressions {
+    use super::{NodeId, RaftMessage, RaftNode, RaftOutput, RaftRole, RaftRpc};
+    use std::collections::{BTreeMap, VecDeque};
+
+    struct Net {
+        nodes: BTreeMap<NodeId, RaftNode>,
+        applied: BTreeMap<NodeId, Vec<Vec<u8>>>,
+        cut: Option<NodeId>,         // isolated both ways
+        lose_acks_of: Option<NodeId>, // AppendEntriesResp from this node are lost
+        skew: Option<u64>,           // Some(seed): each node misses about 10% of ticks
+    }
+
+    fn cluster() -> Net {
+        // The same members and timeouts as the crate's own SimCluster.
+        let nodes = [(1, 5), (2, 8), (3, 11)].into_iter()
+            .map(|(id, t)| (id, RaftNode::new(id, vec![1, 2, 3], t, 2))).collect();
+        Net { nodes, applied: BTreeMap::new(), cut: None, lose_acks_of: None, skew: None }
+    }
+
+    impl Net {
+        fn take(&mut self, id: NodeId, q: &mut VecDeque<RaftMessage>) {
+            for o in self.nodes.get_mut(&id).unwrap().drain_outputs() {
+                match o {
+                    RaftOutput::Send(m) => q.push_back(m),
+                    RaftOutput::Committed(e) => self.applied.entry(id).or_default().push(e.data),
+                    RaftOutput::SnapshotInstalled { data, .. } => {
+                        self.applied.insert(id, data.iter().map(|b| vec![*b]).collect());
+                    }
+                }
+            }
+        }
+        fn pump(&mut self) {
+            let mut q = VecDeque::new();
+            let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
+            for id in ids { self.take(id, &mut q); }
+            while let Some(m) = q.pop_front() {
+                let ack = matches!(m.rpc, RaftRpc::AppendEntriesResp { .. });
+                if self.cut == Some(m.from) || self.cut == Some(m.to) || (ack && self.lose_acks_of == Some(m.from))
+                    || !self.nodes.contains_key(&m.to) { continue; }
+                let to = m.to;
+                self.nodes.get_mut(&to).unwrap().step(m);
+                self.take(to, &mut q);
+            }
+        }
+        fn tick(&mut self, n: usize) {
+            for _ in 0..n {
+                for node in self.nodes.values_mut() {
+                    if let Some(s) = &mut self.skew {
+                        *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                        if (*s >> 33) % 10 == 0 { continue; }
+                    }
+                    node.tick();
+                }
+                self.pump();
+            }
+        }
+        fn leaders(&self) -> Vec<NodeId> {
+            self.nodes.values().filter(|n| n.role() == RaftRole::Leader).map(|n| n.id()).collect()
+        }
+        fn propose(&mut self, id: NodeId, v: u8) {
+            self.nodes.get_mut(&id).unwrap().propose(vec![v]).unwrap();
+            self.pump();
+        }
+    }
+
+    /// 1. Node 1 is cut off, misses one entry, comes back. Everyone is up and connected.
+    fn rejoin(skew: Option<u64>) -> (Net, usize) {
+        let mut c = cluster();
+        c.cut = Some(1);
+        c.tick(8);
+        assert_eq!(c.nodes[&2].role(), RaftRole::Leader);
+        c.tick(12);
+        c.propose(2, 1);
+        c.cut = None;
+        c.skew = skew;
+        c.tick(40); // let the higher term spread
+        let mut led = 0;
+        for _ in 0..100_000 { c.tick(1); if !c.leaders().is_empty() { led += 1; } }
+        (c, led)
+    }
+
+    #[test]
+    fn leader_returns_after_partition_heals() {
+        let (c, led) = rejoin(None);
+        assert!(led > 0, "no leader for 100000 ticks after heal; term is now {}", c.nodes[&2].current_term());
+    }
+
+    #[test]
+    fn leader_returns_after_partition_heals_with_clock_skew() {
+        // Informational: how often does 10% tick jitter rescue the cluster?
+        let mut slow = 0;
+        let mut worst = 0;
+        for seed in 1..=200u64 {
+            let mut c = cluster();
+            c.cut = Some(1);
+            c.tick(20);
+            c.propose(2, 1);
+            c.cut = None;
+            c.skew = Some(seed.wrapping_mul(0x9E3779B97F4A7C15));
+            c.tick(12); // both old leader and rejoining node have met
+            let mut t = 0;
+            while c.leaders().is_empty() && t < 100_000 { c.tick(1); t += 1; }
+            if t > 100 { slow += 1; }
+            worst = worst.max(t);
+        }
+        println!("skew: {slow}/200 runs leaderless for over 100 ticks, worst {worst}");
+        assert!(slow == 0, "{slow}/200 runs were leaderless for over 100 ticks, worst {worst}");
+    }
+
+    /// 2. Two lost acks and one compaction.
+    #[test]
+    fn follower_catches_up_after_lost_acks_and_compaction() {
+        let mut c = cluster();
+        c.tick(5);
+        assert_eq!(c.leaders(), vec![1]);
+        c.lose_acks_of = Some(2);
+        c.propose(1, 1);  // committed with node 3
+        c.tick(2);        // heartbeat tells node 2 that entry 1 is committed
+        c.lose_acks_of = None;
+        assert_eq!(c.nodes[&2].commit_index(), 1);
+        assert!(c.nodes.get_mut(&1).unwrap().compact_to_snapshot(1, vec![1]));
+        c.propose(1, 2);
+        c.tick(100_000);
+        assert_eq!(c.nodes[&2].last_log_index(), 2, "node 2 never received entry 2");
+    }
+
+    #[test]
+    fn majority_can_commit_after_lost_acks_compaction_and_one_crash() {
+        let mut c = cluster();
+        c.tick(5);
+        c.lose_acks_of = Some(2);
+        c.propose(1, 1);
+        c.tick(2);
+        c.lose_acks_of = None;
+        assert!(c.nodes.get_mut(&1).unwrap().compact_to_snapshot(1, vec![1]));
+        c.nodes.remove(&3);
+        c.propose(1, 2);
+        c.tick(100_000);
+        assert_eq!(c.leaders(), vec![1]);
+        assert_eq!(c.nodes[&1].commit_index(), 2, "leader and live majority, but entry 2 never commits");
+    }
+
+    /// 3. An entry the old leader committed is still pending under the new one.
+    #[test]
+    fn new_leader_commits_inherited_entry_without_a_new_write() {
+        let mut c = cluster();
+        c.tick(5);
+        c.propose(1, 1);
+        assert_eq!(c.applied[&1], vec![vec![1]]); // the client can be told "done"
+        c.nodes.remove(&1);
+        c.tick(100_000);
+        assert_eq!(c.leaders(), vec![2]);
+        assert_eq!(c.nodes[&2].commit_index(), 1, "committed entry still not applied by the new leader");
+    }
+
+    /// 4. RaftNode::new is the only way to bring a node back.
+    #[test]
+    fn restart_does_not_fork_the_log() {
+        let mut c = cluster();
+        c.cut = Some(2);
+        c.tick(7);
+        assert_eq!(c.leaders(), vec![1]);
+        c.propose(1, 1);
+        assert_eq!(c.applied[&1], vec![vec![1]]);
+        c.cut = None;
+        c.nodes.insert(1, RaftNode::new(1, vec![1, 2, 3], 5, 2)); // process restart
+        c.tick(1);
+        assert_eq!(c.leaders(), vec![2]);
+        c.propose(2, 2);
+        c.tick(4);
+        assert_eq!(c.applied[&2][0], vec![1], "index 1 was committed as 1, then committed again as 2");
+    }
+}

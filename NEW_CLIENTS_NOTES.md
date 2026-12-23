@@ -147,6 +147,19 @@ The fourth run also ran `make scale` on `ubuntu-24.04`. All nine languages and t
 
 The same 80 runs passed on the Mac with the memory sample left out, because that sample reads Linux procfs.
 
+## Merge of upstream `main` at `7a82946`
+
+Upstream `main` moved 52 commits after `1e12dfc`: releases 0.4.0 and 0.5.0, the Rattle and TLA+ frontends, asyncio programs, `stateright/2` and fairness in CTL* queries. It was merged into this branch on 2026-12-23. The results above predate the merge.
+
+Seven files conflicted. Most conflicts were language counts and tables, which now hold both sides. `tools/notices.py` is upstream's version, which contains the same `tlx-base` 0.3.1 exception. These files merged without a conflict but needed a change:
+
+- The C# and Kotlin packages, the Kotlin POM's Java dependency and `tests/install.sh` moved from 0.3.0 to 0.5.0, like the other libraries.
+- The Kotlin client runs over the Java client, so it now speaks `stateright/2` with no change to the library. The scripted peer of its checks answered with `stateright/1` and was updated. It also sends an empty expansion now, which makes 108 checks.
+- The scripted peer of `tests/conformance.py` always answered with `stateright/2`. The C# and Swift clients would then have refused every fault for its version alone. The peer now answers with the version it was asked in. All 90 faults are refused.
+- `PROTOCOL.md`, `README.md` and `CHANGELOG.md` name what the new clients do not have yet.
+
+These ran on the Mac after the merge and passed: `tests/conformance.py`, `tests/ctlstar.py`, `tests/test_histories.py`, `tests/faults.py`, `tests/labs.py --graphs 512`, `tests/oracle.py --count 10000`, the unit checks of all nine languages, `examples/prepare-vote/test.sh`, and the C# and Swift parts of `tests/install.sh`. `docs/build.py` built 101 pages with a stand-in for the Markdown package. The Maven, package, benchmark, sanitizer, lint, TLC, React, Rattle and TLA+ steps were not run on the merge.
+
 ## What was not run
 
 | Item | Reason |
@@ -157,7 +170,7 @@ The same 80 runs passed on the Mac with the memory sample left out, because that
 
 ## Remaining
 
-1. **The license fix upstream.** Upstream `main` needs the same change to `tools/notices.py`. Until then its `engines` jobs fail.
+1. **Parity with the merged upstream.** The C# and Swift clients still use `stateright/1`. The engines accept it, but the block protocol is much faster and every other library uses it. It includes the rule that a callback failure inside a block is kept until the engine asks for that row. None of the three new clients accepts fairness in a CTL* query. The Java client does, so Kotlin only needs to pass it on.
 2. **Target framework.** The C# projects target the framework bundled with the SDK that builds them. With the CI change, `tools/packages.sh` builds the package with the .NET 8 SDK, so it targets `net8.0`. `tests/install.sh` runs outside the checkout, where `global.json` does not apply, so it packs and consumes with the newest SDK on the runner. An explicit `net8.0` in the projects would remove this dependence on the building SDK, at the cost of restoring a targeting pack on newer SDKs.
 3. **Links in the guide pages.** `docs/build.py` rewrites relative links in a language README to `ANRGUSC/stateright-frontends` on `main`. For these three guides the targets exist there only once the branch is merged upstream.
 4. **Timeouts and cancellation.** C# accepts a `CancellationToken`. Swift and Kotlin have neither, as Java has neither. `SR_TIMEOUT_MS` works for all.
@@ -171,6 +184,8 @@ The same 80 runs passed on the Mac with the memory sample left out, because that
 
 - The Java client accepts graph statistics sent as JSON strings, for example `"edges":"1"`, because Gson converts them. The C# and Swift clients reject that report. The Kotlin checks therefore omit this one fault.
 - `examples/prepare-vote/test.sh`, the Makefile and `tools/distribute.py` assume each crate's own `target/` directory. A host-wide Cargo `target-dir` breaks them. Here `CARGO_TARGET_DIR` was exported for the script, and `engine/target/release` and `engine-upstream/target/release` hold symbolic links to the built checkers.
+- After release 0.5.0, `java/README.md`, `go/README.md` and the Java command in `docs/lessons.py` still name version 0.3.0.
+- `asyncio.yml`, `rattle.yml` and `tla.yml` run on a push to any branch, unlike the publishing jobs. A fork runs them too unless they are disabled.
 - On macOS, `make -C c channel` and `make -C cpp channel` leave `channel.dSYM` directories that `.gitignore` does not cover.
 - The Linux archive's `stateright-both` does not start on a glibc older than 2.39, as described above. `docs/install.md` now says so. Building the archive on an older image would remove the requirement.
 - The `release` job of `ci.yml` uploads everything in `dist/`. After this branch that includes the NuGet package, the Kotlin jar and POM, and the Swift source archive.

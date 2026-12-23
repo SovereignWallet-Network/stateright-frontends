@@ -6,72 +6,89 @@ use protocol::*;
 use serde::Serialize;
 use serde_json::{json, Value};
 use stateright::{temporal::*, Model};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-type Table = HashMap<usize, Vec<usize>>;
-type Expr = Formula<usize, Action>;
-type Class = Fairness<usize, Action>;
+type Expr = Formula<usize, Step>;
+type Class = Fairness<usize, Step>;
 struct Remote {
-    schema: Schema,
+    client: RefCell<Client>,
     initial: Vec<usize>,
-    labels: RefCell<Rc<Table>>,
+    explored: Cell<bool>,
 }
 impl Remote {
-    fn expand(&self, id: usize) -> Result<Vec<Action>> {
-        let row = self.schema.expand(id)?;
-        let mut labels = self.labels.borrow_mut();
-        if let Some(old) = labels.get(&id) {
-            if *old != row.truth {
-                return Err("state labels changed during replay".into());
-            }
+    fn expand(&self, id: usize, out: &mut Vec<Step>) -> Result<()> {
+        let mut client = self.client.borrow_mut();
+        if self.explored.get() {
+            // Replay asks the client again and requires the same row.
+            client.fetch(id, 1)?;
         } else {
-            // After exploration, formula closures share the frozen table.
-            Rc::get_mut(&mut labels)
-                .ok_or("unknown state during replay")?
-                .insert(id, row.truth);
+            client.load(id)?;
         }
-        Ok(row.actions)
+        out.extend_from_slice(client.rows.steps(id));
+        Ok(())
     }
 }
 
 impl Model for Remote {
     type State = usize;
-    type Action = Action;
+    type Action = Step;
 
     fn init_states(&self) -> Vec<usize> {
         self.initial.clone()
     }
-    fn actions(&self, id: &usize, out: &mut Vec<Action>) {
+    fn actions(&self, id: &usize, out: &mut Vec<Step>) {
         // Model::actions is infallible. Never turn transport failure into
         // an empty row (which would give a spurious terminal state).
-        match self.expand(*id) {
-            Ok(row) => out.extend(row),
-            Err(e) => {
-                eprintln!("expanding client state {id}: {e}");
-                std::process::exit(1)
-            }
+        if let Err(e) = self.expand(*id, out) {
+            eprintln!("expanding client state {id}: {e}");
+            std::process::exit(1)
         }
     }
-    fn next_state(&self, _: &usize, a: Action) -> Option<usize> {
-        Some(a.to)
+    fn next_state(&self, _: &usize, s: Step) -> Option<usize> {
+        Some(s.to as usize)
     }
 }
 
-// Keep one immutable table of state propositions. Only real edges carry
-// action propositions, so a synthesized stutter makes every step atom false.
-fn compile(nodes: &[Node], labels: &Rc<Table>) -> Result<Vec<Expr>> {
+/// Truth of the atoms, looked up by the kind of a state or action.
+struct Atoms {
+    sources: Rc<[u32]>,
+    states: Vec<Vec<bool>>,
+    actions: Vec<Vec<bool>>,
+}
+impl Atoms {
+    fn new(client: &Client, nodes: usize) -> Self {
+        Self {
+            sources: client.rows.sources.as_slice().into(),
+            states: (0..nodes).map(|i| client.kinds.on_states(i)).collect(),
+            actions: (0..nodes).map(|i| client.kinds.on_actions(i)).collect(),
+        }
+    }
+    fn state(&self, i: usize) -> impl Fn(&usize) -> bool + 'static {
+        let (sources, on) = (Rc::clone(&self.sources), self.states[i].clone());
+        move |s| on[sources[*s] as usize]
+    }
+    fn step(&self, i: usize) -> impl Fn(&Step) -> bool + 'static {
+        let on = self.actions[i].clone();
+        move |s| on[s.kind as usize]
+    }
+}
+
+// Only real edges carry action propositions, so a synthesized stutter makes
+// every step atom false.
+fn compile(nodes: &[Node], atoms: &Atoms) -> Result<Vec<Expr>> {
     let mut exprs: Vec<Expr> = Vec::with_capacity(nodes.len());
     for (i, n) in nodes.iter().enumerate() {
         let left = || exprs.get(n.left).cloned().ok_or("bad left operand");
         let right = || exprs.get(n.right).cloned().ok_or("bad right operand");
         let f = match n.op.as_str() {
-            "state" => {
-                let t = Rc::clone(labels);
-                Expr::state(&n.name, move |s| t[s].contains(&i))
+            "state" => Expr::state(&n.name, atoms.state(i)),
+            "step" => {
+                let holds = atoms.step(i);
+                Expr::step(&n.name, move |_, a, _| a.is_some_and(&holds))
             }
-            "step" => Expr::step(&n.name, move |_, a, _| {
-                a.is_some_and(|a| a.truth.contains(&i))
-            }),
             // validate() excludes quantified nodes from every LTL root.
             "exists" | "forall" => Expr::constant(false),
             "not" => !left()?,
@@ -92,16 +109,13 @@ fn compile(nodes: &[Node], labels: &Rc<Table>) -> Result<Vec<Expr>> {
     Ok(exprs)
 }
 
-fn compile_star(nodes: &[Node], labels: &Rc<Table>) -> Result<Vec<CtlStar<usize>>> {
+fn compile_star(nodes: &[Node], atoms: &Atoms) -> Result<Vec<CtlStar<usize>>> {
     let mut exprs: Vec<CtlStar<usize>> = Vec::with_capacity(nodes.len());
     for (i, n) in nodes.iter().enumerate() {
         let left = || exprs.get(n.left).cloned().ok_or("bad left operand");
         let right = || exprs.get(n.right).cloned().ok_or("bad right operand");
         let f = match n.op.as_str() {
-            "state" => {
-                let t = Rc::clone(labels);
-                CtlStar::state(&n.name, move |s| t[s].contains(&i))
-            }
+            "state" => CtlStar::state(&n.name, atoms.state(i)),
             // A different query in the batch may use action predicates.
             // validate() excludes them from any CTL* formula.
             "step" => CtlStar::constant(false),
@@ -125,7 +139,7 @@ fn compile_star(nodes: &[Node], labels: &Rc<Table>) -> Result<Vec<CtlStar<usize>
     Ok(exprs)
 }
 
-fn fairness(nodes: &[Node], assumptions: &[Assumption]) -> Result<Vec<Class>> {
+fn fairness(nodes: &[Node], atoms: &Atoms, assumptions: &[Assumption]) -> Result<Vec<Class>> {
     assumptions
         .iter()
         .map(|a| {
@@ -134,7 +148,8 @@ fn fairness(nodes: &[Node], assumptions: &[Assumption]) -> Result<Vec<Class>> {
                 .get(id)
                 .filter(|n| n.op == "step")
                 .ok_or("bad fairness class")?;
-            let taken = move |_: &usize, action: &Action, _: &usize| action.truth.contains(&id);
+            let holds = atoms.step(id);
+            let taken = move |_: &usize, s: &Step, _: &usize| holds(s);
             Ok(if a.strong {
                 Class::strong(&n.name, taken)
             } else {
@@ -145,22 +160,25 @@ fn fairness(nodes: &[Node], assumptions: &[Assumption]) -> Result<Vec<Class>> {
 }
 
 #[derive(Serialize)]
-struct Step<'a> {
+struct Hop<'a> {
     slot: i64,
     action: &'a str,
     to: usize,
 }
-fn trace(g: &Graph<Remote>, t: &Trace) -> Result<Value> {
+fn trace(g: &Graph<Remote>, client: &RefCell<Client>, t: &Trace) -> Result<Value> {
     if !g.replay(t) {
         return Err("Client transition replay failed".into());
     }
-    let hops = |path: &[Hop]| {
+    let kinds = &client.borrow().kinds;
+    let hops = |path: &[(usize, usize)]| {
         path.iter()
             .map(|&(i, k)| {
                 let e = &g.edges(i)[k];
-                Step {
+                Hop {
                     slot: e.index.map_or(-1, |x| x as i64),
-                    action: e.action.as_ref().map_or("", |a| a.name.as_str()),
+                    action: e
+                        .action
+                        .map_or("", |a| kinds.actions[a.kind as usize].name.as_str()),
                     to: g.states()[e.to],
                 }
             })
@@ -186,53 +204,65 @@ fn main() -> Result<()> {
         ..Limits::default()
     };
     let model = Remote {
-        schema: Schema::new(&req.nodes),
+        client: RefCell::new(Client::new(
+            &req.version,
+            &req.nodes,
+            &req.initial,
+            b.states,
+        )?),
         initial: req.initial,
-        labels: RefCell::default(),
+        explored: Cell::new(false),
     };
     let g = match Graph::explore(&model, req.mode, limits) {
         Ok(g) => g,
         Err(r) => {
             return send(
-                json!({"version":VERSION,"backend":"stateright-tl","results":vec![inconclusive(&r);req.queries.len()]}),
+                json!({"version":req.version,"backend":"stateright-tl","results":vec![inconclusive(&r);req.queries.len()]}),
             )
         }
     };
-    let labels = Rc::clone(&model.labels.borrow());
-    let exprs = compile(&req.nodes, &labels)?;
+    model.explored.set(true);
+    let atoms = Atoms::new(&model.client.borrow(), req.nodes.len());
+    let exprs = compile(&req.nodes, &atoms)?;
     let stars = if req.queries.iter().any(|q| matches!(q.kind, Kind::CtlStar)) {
-        compile_star(&req.nodes, &labels)?
+        compile_star(&req.nodes, &atoms)?
     } else {
         Vec::new()
     };
     let mut results = Vec::new();
     for q in &req.queries {
         let f = exprs.get(q.root).ok_or("missing formula")?;
-        let fs = fairness(&req.nodes, &q.fair)?;
-        let p = |s: &usize| labels[s].contains(&q.root);
+        let fs = fairness(&req.nodes, &atoms, &q.fair)?;
+        let p = atoms.state(q.root);
         let v = match q.kind {
             Kind::Invariant => g.invariant(p),
             Kind::Reach => g.reach(p),
             Kind::Recover => g.always_reachable(p),
             Kind::Ltl => g.check(f, &fs),
-            Kind::CtlStar => g.check_ctl_star(&stars[q.root]),
+            // Without assumptions a violation is only the failing initial state,
+            // which v0.4 clients require. With them it may include a fair path.
+            Kind::CtlStar if fs.is_empty() => g.check_ctl_star(&stars[q.root]),
+            Kind::CtlStar => g.check_fair_ctl_star(&stars[q.root], &fs),
         };
         results.push(match v {
             Verdict::Verified => json!({"verdict":"Verified"}),
             Verdict::Unreachable => json!({"verdict":"Unreachable"}),
             Verdict::Inconclusive(r) => inconclusive(&r),
-            Verdict::Witness(t) => json!({"verdict":"Witness","trace":trace(&g,&t)?}),
+            Verdict::Witness(t) => json!({"verdict":"Witness","trace":trace(&g,&model.client,&t)?}),
             Verdict::Violated(t) => {
                 if matches!(q.kind, Kind::Ltl)
                     && (!g.fair(&t, &fs) || g.holds(&t, f) != Some(false))
                 {
                     return Err("failed independent lasso check".into());
                 }
-                json!({"verdict":"Violated","trace":trace(&g,&t)?})
+                if matches!(q.kind, Kind::CtlStar) && !t.cycle.is_empty() && !g.fair(&t, &fs) {
+                    return Err("CTL* evidence is not a fair path".into());
+                }
+                json!({"verdict":"Violated","trace":trace(&g,&model.client,&t)?})
             }
         })
     }
     send(
-        json!({"version":VERSION,"backend":"stateright-tl","complete":g.stats(),"results":results}),
+        json!({"version":req.version,"backend":"stateright-tl","complete":g.stats(),"results":results}),
     )
 }

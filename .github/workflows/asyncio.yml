@@ -1,0 +1,30 @@
+name: Asyncio differential checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  asyncio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Test installed package without engines
+        run: |
+          python -m pip install ./python
+          python benchmarks/asyncio_cases.py dev
+          python benchmarks/asyncio_cases.py dev --merge
+          python benchmarks/asyncio_cases.py test
+          python benchmarks/asyncio_cases.py test --merge
+          python python/asyncio_demo.py
+      - name: Run full suite with both engines
+        run: |
+          make engines
+          export PATH="$PWD/engine/target/release:$PWD/engine-upstream/target/release:$PATH"
+          python -m unittest discover -s python

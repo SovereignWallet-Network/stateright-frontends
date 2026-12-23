@@ -1,0 +1,86 @@
+#![dialect(Rust)]
+//! The same two engines over real loopback sockets.
+//! tcp HOST BODY LINGER KEEP_READING TRIALS, or: tcp serve LINGER (prints its port, for other clients).
+use crate::http1_engine::{Action, Client, Server, Step};
+use crate::http1_types::Response;
+use crate::{ok_response, request, DATE};
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+
+fn closes(st: &Step) -> bool { st.actions.iter().any(|a| matches!(a, Action::Close)) }
+
+/// Reads, writes and closes as the engine's actions say. `linger` adds RFC 9112 9.6's close.
+/// Returns whether the engine refused the request, and whether its whole answer was written.
+fn serve(mut sock: TcpStream, auth: &[u8], linger: bool) -> (bool, bool) {
+    let mut e = Server::open(auth, DATE).unwrap();
+    let mut buf = vec![0u8; 4096];
+    let mut refused = false;
+    loop {
+        let n = match sock.read(&mut buf) { Ok(n) => n, Err(_) => return (refused, false) };
+        let mut st = if n == 0 { e.eof() } else { e.input(&buf[..n]) };
+        for a in &st.actions { if let Action::Fail(_) = a { refused = true; } }
+        if st.actions.iter().any(|a| matches!(a, Action::Dispatch(_))) { st = e.respond(&ok_response()); }
+        let mut close = closes(&st);
+        while !e.output().is_empty() {
+            let k = match sock.write(e.output()) { Ok(k) => k, Err(_) => return (refused, false) };
+            if closes(&e.written(k)) { close = true; }
+        }
+        if close { break; }
+    }
+    if linger {
+        let _ = sock.shutdown(Shutdown::Write);
+        while let Ok(n) = sock.read(&mut buf) { if n == 0 { break; } }
+    }
+    (refused, true) // dropping the socket closes it
+}
+
+/// One exchange. Ok(status) or the way it failed.
+fn fetch(port: u16, auth: &[u8], body: usize, keep_reading: bool) -> Result<u16, String> {
+    let mut sock = TcpStream::connect(("127.0.0.1", port)).map_err(|e| format!("connect {:?}", e.kind()))?;
+    let mut e = Client::open(auth).unwrap();
+    e.submit(&request(auth, body));
+    let take = |st: Step| -> Option<Response> {
+        for a in st.actions { if let Action::Deliver(r) = a { return Some(r); } }
+        None
+    };
+    while !e.output().is_empty() {
+        let k = e.output().len().min(4096);
+        match sock.write(&e.output()[..k]) {
+            Ok(k) => { e.written(k); }
+            Err(err) => { if keep_reading { break; } return Err(format!("write {:?}", err.kind())); }
+        }
+    }
+    let mut buf = vec![0u8; 4096];
+    loop {
+        match sock.read(&mut buf) {
+            Ok(0) => return Err(String::from("eof before a response")),
+            Ok(n) => if let Some(r) = take(e.input(&buf[..n])) { return Ok(r.status); },
+            Err(err) => return Err(format!("read {:?}", err.kind())),
+        }
+    }
+}
+
+pub fn run(a: &[String]) {
+    let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = l.local_addr().unwrap().port();
+    let mine = format!("127.0.0.1:{port}").into_bytes();
+    if a[0] == "serve" {
+        println!("{port}");
+        let linger = a[1] == "1";
+        for s in l.incoming() { let r = serve(s.unwrap(), &mine, linger); println!("refused={} answered={}", r.0, r.1); }
+        return;
+    }
+    let host = if a[0] == "right" { mine.clone() } else { b"other.test:1".to_vec() };
+    let (body, linger, keep, trials) = (a[1].parse::<usize>().unwrap(), a[2] == "1", a[3] == "1", a[4].parse::<usize>().unwrap());
+    let h = std::thread::spawn(move || {
+        let mut full = 0;
+        for _ in 0..trials { let (s, _) = l.accept().unwrap(); if serve(s, &mine, linger).1 { full += 1; } }
+        full
+    });
+    let mut seen: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for _ in 0..trials {
+        let k = match fetch(port, &host, body, keep) { Ok(s) => format!("got {s}"), Err(e) => e };
+        *seen.entry(k).or_insert(0) += 1;
+    }
+    println!("server wrote its whole answer {} of {trials}; client {:?}", h.join().unwrap(), seen);
+}

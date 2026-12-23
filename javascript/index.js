@@ -6,7 +6,7 @@ const engines = new Map([
   ["stateright", "stateright-upstream"],
   ["stateright-tl", "stateright-engine"],
 ]);
-const version = "stateright/1";
+const version = "stateright/2";
 const requireValue = (ok, why) => {
   if (!ok) throw new Error(why);
 };
@@ -82,10 +82,12 @@ export const alwaysReachable = (name, p) => ({
   kind: "recover",
   formula: atom(name, p),
 });
-export const ctlStar = (name, formula, ...extra) => {
-  requireValue(!extra.length, "CTL* does not accept fairness assumptions");
-  return { name, kind: "ctlstar", formula };
-};
+export const ctlStar = (name, formula, ...fair) => ({
+  name,
+  kind: "ctlstar",
+  formula,
+  fair,
+});
 export const ltl = (name, formula, ...fair) => ({
   name,
   kind: "ltl",
@@ -132,6 +134,55 @@ function truth(list, ...args) {
   }
   return out;
 }
+// A block ends early at this many words, so large rows do not pile up.
+const blockWords = 1 << 18;
+// Encodes blocks of rows. Rows name each distinct action and truth list by number.
+class Rows {
+  words = [];
+  #kinds = { states: new Map(), actions: new Map() };
+  #added = { states: [], actions: [] }; // Kinds the engine has not seen.
+  #kind(set, name, truth) {
+    // The suffix after the last NUL has digits and commas only.
+    const key = truth.length ? name + "\0" + truth : name + "\0";
+    let id = this.#kinds[set].get(key);
+    if (id === undefined) {
+      if (set === "actions") label(name);
+      id = this.#kinds[set].size;
+      this.#kinds[set].set(key, id);
+      this.#added[set].push(set === "actions" ? { name, truth } : truth);
+    }
+    return id;
+  }
+  start(truth, length) {
+    this.words.push(this.#kind("states", "", truth), length);
+  }
+  step(action, truth, to) {
+    label(action);
+    this.words.push(this.#kind("actions", action, truth), to);
+  }
+  encode(count) {
+    const { states, actions } = this.#added;
+    const text =
+      states.length || actions.length ? JSON.stringify(this.#added) : "";
+    this.#added = { states: [], actions: [] };
+    const size = Buffer.byteLength(text);
+    const out = Buffer.allocUnsafe(12 + size + 4 * this.words.length);
+    out.writeUInt32LE(count, 0);
+    out.writeUInt32LE(size, 4);
+    out.writeUInt32LE(this.words.length, 8);
+    out.write(text, 12);
+    let at = 12 + size;
+    for (const word of this.words) at = out.writeUInt32LE(word, at);
+    this.words.length = 0;
+    return out;
+  }
+}
+const pending = (row) => typeof row?.then === "function";
+// Same shape as the error that child_process reports for an aborted signal.
+function aborted(signal) {
+  const e = new Error("The operation was aborted", { cause: signal.reason });
+  return Object.assign(e, { name: "AbortError", code: "ABORT_ERR" });
+}
 function validateMode(mode) {
   requireValue(["Terminal", "Tlc"].includes(mode), "invalid mode");
 }
@@ -147,6 +198,43 @@ export class Model {
     );
   }
   replay(trace, mode = "Terminal") {
+    const walk = this.#walk(trace, mode);
+    let x = walk.next();
+    while (!x.done) {
+      const row = this.next(x.value);
+      if (pending(row)) {
+        // The caller gets the error below, so a later rejection is not news.
+        row.then(undefined, () => {});
+        throw new Error("next returned a promise, use replayAsync");
+      }
+      x = walk.next(row);
+    }
+  }
+  async replayAsync(trace, mode = "Terminal", { signal, timeout = 0 } = {}) {
+    let stop, timer;
+    const stopped = new Promise((_, reject) => (stop = reject));
+    stopped.catch(() => {});
+    const abort = () => stop(aborted(signal));
+    if (signal?.aborted) throw aborted(signal);
+    signal?.addEventListener("abort", abort, { once: true });
+    if (timeout > 0)
+      timer = setTimeout(() => stop(new Error("replay timed out")), timeout);
+    try {
+      const walk = this.#walk(trace, mode);
+      let x = walk.next();
+      while (!x.done) {
+        const next = this.next(x.value);
+        x = walk.next(
+          pending(next) ? await Promise.race([stopped, next]) : next,
+        );
+      }
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    }
+  }
+  // Yields each state to expand and receives its transitions.
+  *#walk(trace, mode) {
     validateMode(mode);
     const i = this.initial.findIndex(
       (x) => this.key(x) === this.key(trace.start),
@@ -156,7 +244,7 @@ export class Model {
     for (const hops of [trace.prefix, trace.cycle]) {
       const entry = this.key(s);
       for (const h of hops) {
-        const row = [...this.next(s)];
+        const row = [...(yield s)];
         if (h.slot === -1) {
           requireValue(
             h.action === "" && (mode === "Tlc" || !row.length),
@@ -230,6 +318,7 @@ export class Model {
       nodes: plan.nodes,
       queries: plan.queries,
     };
+    const started = performance.now();
     const child = spawn(engine ?? engines.get(backend), [], {
       stdio: ["pipe", "pipe", "inherit"],
       signal,
@@ -238,6 +327,11 @@ export class Model {
     });
     let error;
     const closed = new Promise((resolve) => child.once("close", resolve));
+    // Lets an abort, timeout or engine crash interrupt a pending transition.
+    const stopped = closed.then(() => {
+      throw error ?? new Error("engine exited during a transition");
+    });
+    stopped.catch(() => {});
     child.on("error", (e) => {
       error = e;
     });
@@ -245,10 +339,21 @@ export class Model {
       error = e;
     });
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
-    const send = (x) => child.stdin.write(JSON.stringify(x) + "\n");
-    let msg;
+    const rows = new Rows();
+    const expand = async (s) => {
+      const next = this.next(s);
+      const row = [
+        ...(pending(next) ? await Promise.race([next, stopped]) : next),
+      ];
+      rows.start(truth(plan.state, s), row.length);
+      for (const { action, to } of row) {
+        const id = intern(to);
+        rows.step(action, truth(plan.step, s, action, to), id);
+      }
+    };
+    let msg, failed;
     try {
-      send(req);
+      child.stdin.write(JSON.stringify(req) + "\n");
       for await (const line of lines) {
         const x = JSON.parse(line);
         requireValue(x.version === version, "protocol mismatch");
@@ -256,13 +361,33 @@ export class Model {
           msg = x;
           break;
         }
-        const s = state(x.expand);
-        const actions = [...this.next(s)].map(({ action, to }) => ({
-          name: label(action),
-          to: intern(to),
-          truth: truth(plan.step, s, action, to),
-        }));
-        send({ truth: truth(plan.state, s), actions });
+        const { expand: first, count } = x;
+        state(first);
+        requireValue(Number.isSafeInteger(count) && count > 0, "invalid count");
+        let n = 0;
+        while (
+          n < count &&
+          first + n < states.length &&
+          rows.words.length < blockWords
+        ) {
+          if (failed && first + n === failed.id) {
+            if (n) break;
+            throw failed.error;
+          }
+          const end = rows.words.length;
+          try {
+            await expand(states[first + n]);
+          } catch (e) {
+            if (!n || error || child.exitCode !== null || child.signalCode)
+              throw e;
+            // Retain even a one-time rejection until the engine needs this row.
+            failed = { id: first + n, error: e };
+            rows.words.length = end;
+            break;
+          }
+          n++;
+        }
+        child.stdin.write(rows.encode(n));
       }
       child.stdin.end();
       const code = await closed;
@@ -290,7 +415,7 @@ export class Model {
       const hops = (path) => path.map((h) => ({ ...h, to: state(h.to) }));
       const results = msg.results.map(
         ({ verdict, reason = "", trace: t }, i) => {
-          const { name, kind } = props[i];
+          const { name, kind, fair } = props[i];
           if (verdict === "Inconclusive")
             requireValue(reason && !t, "missing reason");
           else
@@ -312,14 +437,24 @@ export class Model {
             : null;
           if (trace) {
             requireValue(
-              !!trace.cycle.length === (kind === "ltl"),
+              // A fair CTL* violation may include a path. Others do not.
+              (kind === "ctlstar" && fair?.length) ||
+                !!trace.cycle.length === (kind === "ltl"),
               "invalid cycle",
             );
-            this.replay(trace, mode);
           }
           return { name, verdict, reason, trace };
         },
       );
+      // One trace at a time, since a harness may not tolerate overlapping runs.
+      for (const { trace } of results)
+        if (trace)
+          await this.replayAsync(trace, mode, {
+            signal,
+            // Replay gets what exploration left. Zero would mean no limit.
+            timeout:
+              timeout && Math.max(1, timeout - (performance.now() - started)),
+          });
       return { backend, mode, complete, results };
     } finally {
       lines.close();

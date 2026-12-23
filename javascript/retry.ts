@@ -28,3 +28,17 @@ if (
   report.results.map((r) => r.verdict).join(",") !== "Witness,Violated,Verified,Verified"
 )
   throw Error("unexpected results");
+
+// Transitions can also await a promise-based implementation.
+const remote = new Model<Packet>(
+  [{ delivered: false }],
+  async (s) =>
+    s.delivered ? [] : [{ action: "deliver", to: { delivered: true } }],
+  (s) => s.delivered,
+);
+const { results, mode } = await remote.check([
+  reachable<Packet>("remote delivery", (s) => s.delivered),
+]);
+if (!results[0].trace) throw Error("expected a witness");
+await remote.replayAsync(results[0].trace, mode);
+console.log(results[0].name, results[0].verdict);

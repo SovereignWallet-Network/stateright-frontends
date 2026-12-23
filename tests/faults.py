@@ -3,12 +3,13 @@
 import json
 import os
 import random
+import struct
 import subprocess
 import tempfile
 from copy import deepcopy
 from pathlib import Path
 
-from oracle import case, build, require
+from oracle import Blocks, case, build, require
 from inspect_trace import html, validate
 
 
@@ -46,6 +47,47 @@ def malformed():
         ).encode()
 
 
+def malformed_blocks():
+    """Damaged stateright/2 blocks after a valid request."""
+    req, rows, _ = build(case(1))
+    req = json.dumps(dict(req, version="stateright/2", queries=req["queries"][:1]))
+
+    def block(text, *words, count=1, size=None):
+        text = text if isinstance(text, bytes) else json.dumps(text).encode()
+        size = len(words) if size is None else size
+        head = struct.pack("<3I", count, len(text), size)
+        return head + text + struct.pack(f"<{len(words)}I", *words)
+
+    kinds = dict(states=[[]], actions=[dict(name="edge", truth=[])])
+    good = Blocks(rows).encode(0, 1)
+    cases = [good[:i] for i in range(len(good))]
+    cases += [
+        block(kinds, 0, 0, count=0),
+        block(kinds, 0, 0, 0, 0, count=2),  # More rows than requested.
+        block(kinds),
+        block(kinds, 0),
+        block(kinds, 0, 1),
+        block(kinds, 0, 1, 0),
+        block(kinds, 0, 2**32 - 1, 0, 0),
+        block(kinds, 0, 0, 0),
+        block(kinds, 1, 0),
+        block(kinds, 0, 1, 1, 0),
+        block(kinds, 0, 1, 0, 99),
+        block(b"", 0, 0),
+        block(b"{", 0, 0),
+        block(b"\xff", 0, 0),
+        block(dict(states=[[]]), 0, 0),
+        block(dict(kinds, extra=0), 0, 0),
+        block(dict(kinds, states=[[2]]), 0, 0),
+        block(dict(kinds, states=[[99]]), 0, 0),
+        block(dict(kinds, actions=[dict(name="", truth=[])]), 0, 0),
+        block(dict(kinds, actions=[dict(name="edge", truth=[0])]), 0, 0),
+        struct.pack("<3I", 1, 2**32 - 1, 2**32 - 1) + b"{}",
+    ]
+    for data in cases:
+        yield req.encode() + b"\n" + data
+
+
 def reject(fn, fragment):
     try:
         fn()
@@ -68,6 +110,12 @@ def mutations(folder):
     require(run(SR_RECORD=str(path)).returncode > 0, "clobbered evidence")
     run(SR_REPLAY=str(path)).check_returncode()
     require(run(cmd[:-1] + ["1"], SR_REPLAY=str(path)).returncode > 0, "stale model")
+    # A limited search reads a few extra rows, depending on the block size.
+    limited = folder / "limited.json"
+    cmd_limited = ["python3", "python/channel.py", "both", "Terminal", "4", "6"]
+    run(cmd_limited, SR_RECORD=str(limited)).check_returncode()
+    for size in "1", "2", "4096":
+        run(cmd_limited, SR_REPLAY=str(limited), SR_BATCH=size).check_returncode()
     d = json.loads(path.read_text())
     validate(d)
     for key in ("upstream", "tl"):
@@ -93,32 +141,33 @@ def mutations(folder):
     d["rows"][0]["actions"][0]["name"] = "</script><em>label</em>"
     require("</script><em>" not in html(d), "embedded markup")
     # A transition function changing on the second visit must be detected.
-    req = dict(
-        version="stateright/1",
+    changing = dict(
         mode="Terminal",
         initial=[0],
         limits={},
         nodes=[dict(name="ok", op="state", left=0, right=0)],
         queries=[dict(kind="invariant", root=0, fair=[])],
     )
-    lines = [req, dict(truth=[0], actions=[]), dict(truth=[], actions=[])]
-    p = subprocess.run(
-        ["stateright-both"],
-        input="".join(json.dumps(x) + "\n" for x in lines),
-        capture_output=True,
-        text=True,
-        timeout=5,
-    )
-    require(p.returncode > 0 and "changed on re-expansion" in p.stderr, p)
+    answers = [[dict(truth=[0], actions=[])], [dict(truth=[], actions=[])]]
+    for version in ("stateright/1", "stateright/2"):
+        data = json.dumps(dict(changing, version=version)).encode() + b"\n"
+        blocks = Blocks(answers[0])
+        for blocks.rows in answers:
+            if version == "stateright/2":
+                data += blocks.encode(0, 1)
+            else:
+                data += json.dumps(blocks.rows[0]).encode() + b"\n"
+        p = subprocess.run(
+            ["stateright-both"], input=data, capture_output=True, timeout=5
+        )
+        require(p.returncode > 0 and b"changed on re-expansion" in p.stderr, p)
 
 
 if __name__ == "__main__":
     n = 0
     for exe in ("stateright-engine", "stateright-upstream"):
-        for packet in malformed():
-            p = subprocess.run(
-                [exe], input=packet + b"\n", capture_output=True, timeout=5
-            )
+        for packet in [*(p + b"\n" for p in malformed()), *malformed_blocks()]:
+            p = subprocess.run([exe], input=packet, capture_output=True, timeout=5)
             require(
                 p.returncode == 1
                 and p.stderr

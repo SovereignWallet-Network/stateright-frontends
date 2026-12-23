@@ -1,0 +1,224 @@
+#![dialect(Rust)]
+//! rattle-http1's Client and Server engines joined by a model of one TCP connection.
+//! Only the engines' public API is used. A state holds stream positions, and each engine is
+//! rebuilt by replaying them. Every step checks that the live engine and the replay agree.
+mod http1_types;
+mod http1_wire;
+mod http1_encode;
+mod http1_engine;
+mod http1_fields;
+mod tcp;
+
+use crate::http1_engine::{Action, CPhase, Client, SPhase, Server};
+use crate::http1_types::{Field, Method, Request, Response};
+
+pub const DATE: &[u8] = b"Mon, 21 Dec 2026 12:00:00 GMT";
+
+pub fn field(n: &[u8], v: &[u8]) -> Field { Field { name: n.to_vec(), value: v.to_vec() } }
+
+pub fn request(auth: &[u8], body: usize) -> Request {
+    let mut fields = vec![field(b"Host", auth), field(b"Connection", b"close")];
+    let method = if body == 0 { Method::Get } else {
+        fields.push(field(b"Content-Length", body.to_string().as_bytes()));
+        Method::Post
+    };
+    Request { method, target: b"/a".to_vec(), fields, body: vec![b'x'; body] }
+}
+
+pub fn ok_response() -> Response {
+    Response {
+        status: 200,
+        reason: b"OK".to_vec(),
+        fields: vec![field(b"Date", DATE), field(b"Connection", b"close"), field(b"Content-Length", b"2")],
+        body: b"ok".to_vec(),
+    }
+}
+
+// ---- parameters
+struct Cfg {
+    right_host: bool,   // server is configured with the authority the client uses
+    body: usize,        // request body length
+    extra: usize,       // bytes a foreign client sends after its request
+    chunk: usize,       // largest read or write
+    cap: usize,         // socket buffer, each way
+    linger: bool,       // server: on Close, shut down writing and drain input until EOF
+    keep_reading: bool, // client: after a failed write, go on reading
+    purge: bool,        // a reset discards what the receiver had not read (RFC 9112 9.6 warns of this)
+}
+const PARAMS: usize = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct S {
+    a: i64,      // request bytes written by the client
+    r: i64,      // request bytes read by the server (fed to its engine while it asks for input)
+    fed: i64,    // of those, presented to the engine
+    seof: i64,   // server engine was told EOF
+    resp: i64,   // application answered
+    t: i64,      // response bytes written by the server
+    u: i64,      // response bytes read by the client
+    ceof: i64,   // client engine was told EOF
+    cw: i64,     // 0 client may write, 1 its writes failed
+    cs: i64,     // client socket: 0 open, 1 closed
+    ss: i64,     // server socket: 0 open, 1 write side shut, 2 closed
+    rst: i64,    // reset toward the client: 0 none, 1 in flight, 2 arrived
+    lost: i64,   // unread response bytes were discarded by the reset
+}
+
+fn sname(p: &SPhase) -> i64 {
+    match p { SPhase::Read(_) => 0, SPhase::Body(..) => 1, SPhase::Dispatched(_) => 2, SPhase::Responding => 3, SPhase::Failed(_) => 4, SPhase::Closed => 5 }
+}
+fn cname(p: &CPhase) -> i64 {
+    match p { CPhase::Idle => 0, CPhase::Read(..) => 1, CPhase::Body(..) => 2, CPhase::Done => 3, CPhase::Failed(_) => 4, CPhase::Closed => 5 }
+}
+
+struct World { server: Server, client: Client, reqbytes: Vec<u8>, respbytes: Vec<u8> }
+
+fn auths(c: &Cfg) -> (&'static [u8], &'static [u8]) {
+    (b"a.test:1", if c.right_host { b"a.test:1" } else { b"b.test:1" })
+}
+
+fn build(c: &Cfg, s: &S) -> World {
+    let (ca, sa) = auths(c);
+    let mut client = Client::open(ca).unwrap();
+    client.submit(&request(ca, c.body));
+    let mut reqbytes = client.output().to_vec();
+    assert!(!reqbytes.is_empty());
+    let own = reqbytes.len() as i64;
+    reqbytes.extend(vec![b'\n'; c.extra]);
+    let mut server = Server::open(sa, DATE).unwrap();
+    server.input(&reqbytes[..s.fed as usize]);
+    if s.seof == 1 { server.eof(); }
+    if s.resp == 1 { server.respond(&ok_response()); }
+    let respbytes = server.output().to_vec();
+    if s.t > 0 { server.written(s.t as usize); }
+    let acked = s.a.min(own);
+    if acked > 0 { client.written(acked as usize); }
+    client.input(&respbytes[..s.u as usize]);
+    if s.ceof == 1 { client.eof(); }
+    World { server, client, reqbytes, respbytes }
+}
+
+/// The transfer sizes explored: one chunk, or everything that fits.
+fn sizes(chunk: i64, most: i64) -> Vec<i64> {
+    if most <= 0 { Vec::new() } else if most <= chunk { vec![most] } else { vec![chunk, most] }
+}
+
+fn asks(p: i64) -> bool { p == 0 || p == 1 }
+
+/// Close actions the engines have asked for, read from their phase and queue.
+fn server_wants_close(w: &World) -> bool {
+    let p = sname(w.server.phase());
+    p == 5 || (p == 4 && w.server.output().is_empty())
+}
+fn client_over(w: &World) -> bool { cname(w.client.phase()) >= 3 }
+
+fn rows(c: &Cfg, s: &S) -> Vec<(&'static str, S)> {
+    let w = build(c, s);
+    let mut out: Vec<(&'static str, S)> = Vec::new();
+    let sp = sname(w.server.phase());
+    let total = w.reqbytes.len() as i64;
+    let queued = w.respbytes.len() as i64;
+    let (chunk, cap) = (c.chunk as i64, c.cap as i64);
+    let own = total - c.extra as i64;
+    let mut go = |name: &'static str, n: S| {
+        // The live engines moved by one event must equal the replay of the new positions.
+        let mut l = build(c, s);
+        if n.fed > s.fed { let st = l.server.input(&l.reqbytes[s.fed as usize..n.fed as usize]); assert!(st.consumed as i64 <= n.fed - s.fed); }
+        if n.seof > s.seof { l.server.eof(); }
+        if n.resp > s.resp { l.server.respond(&ok_response()); }
+        if n.t > s.t { l.server.written((n.t - s.t) as usize); }
+        if n.a.min(own) > s.a.min(own) { l.client.written((n.a.min(own) - s.a.min(own)) as usize); }
+        if n.u > s.u { let st = l.client.input(&l.respbytes[s.u as usize..n.u as usize]); assert!(st.consumed as i64 <= n.u - s.u); }
+        if n.ceof > s.ceof { l.client.eof(); }
+        let r = build(c, &n);
+        assert!(sname(l.server.phase()) == sname(r.server.phase()) && l.server.output() == r.server.output());
+        assert!(cname(l.client.phase()) == cname(r.client.phase()) && l.client.output() == r.client.output());
+        out.push((name, n));
+    };
+    // ---- client
+    if s.cs == 0 {
+        let over = client_over(&w);
+        if over { go("client-closes", S { cs: 1, ..*s }); }
+        if !over && s.cw == 0 && s.a < total {
+            if s.rst == 2 {
+                // EPIPE / ECONNRESET. The engine has no event for it: stop writing, or report EOF.
+                if c.keep_reading { go("client-write-fails", S { cw: 1, ..*s }); }
+                else { go("client-write-fails", S { cw: 1, ceof: 1, ..*s }); }
+            } else {
+                let room = cap - (s.a - s.r);
+                let end = if s.a < own { own } else { total };
+                for k in sizes(chunk, (end - s.a).min(if s.ss == 2 { cap } else { room })) {
+                    let mut n = S { a: s.a + k, ..*s };
+                    if s.ss == 2 { n.r = n.a; if n.rst == 0 { n.rst = 1; } } // peer is gone: answered by a reset
+                    go("client-writes", n);
+                }
+            }
+        }
+        if !over {
+            let avail = if s.lost == 1 { 0 } else { s.t - s.u };
+            if avail > 0 { for k in sizes(chunk, avail) { go("client-reads", S { u: s.u + k, ..*s }); } }
+            else if s.rst == 2 || (s.ss >= 1 && s.rst == 0) { go("client-reads-end", S { ceof: 1, ..*s }); }
+        }
+    }
+    if s.rst == 1 {
+        go("reset-arrives", S { rst: 2, lost: if c.purge && s.t > s.u && s.cs == 0 { 1 } else { 0 }, ..*s });
+    }
+    // ---- server
+    if s.ss < 2 {
+        let unread = s.a - s.r;
+        let closing = server_wants_close(&w);
+        let draining = c.linger && s.ss == 1;
+        if asks(sp) || draining {
+            if unread > 0 {
+                for k in sizes(chunk, unread) {
+                    go(if draining { "server-discards" } else { "server-reads" },
+                       S { r: s.r + k, fed: if asks(sp) { s.fed + k } else { s.fed }, ..*s });
+                }
+            } else if s.cs == 1 {
+                if draining { go("server-closes", S { ss: 2, ..*s }); }
+                else { go("server-reads-end", S { seof: 1, ..*s }); }
+            }
+        }
+        if sp == 2 { go("application-answers", S { resp: 1, ..*s }); }
+        if s.ss == 0 && s.t < queued {
+            let most = (queued - s.t).min(cap - (s.t - s.u));
+            if s.cs == 1 { go("server-write-fails", S { ss: 2, r: s.a, ..*s }); }
+            else { for k in sizes(chunk, most) { go("server-writes", S { t: s.t + k, ..*s }); } }
+        }
+        if s.ss == 0 && closing {
+            if c.linger { go("server-shuts-write", S { ss: 1, ..*s }); }
+            else if unread > 0 { go("server-closes-with-unread-input", S { ss: 2, r: s.a, rst: if s.rst == 0 { 1 } else { s.rst }, ..*s }); }
+            else { go("server-closes", S { ss: 2, ..*s }); }
+        }
+    }
+    out
+}
+
+fn show(c: &Cfg, s: &S) -> String {
+    let w = build(c, s);
+    // positions, then observations for the properties: server phase, client phase, bytes queued
+    let v = [s.a, s.r, s.fed, s.seof, s.resp, s.t, s.u, s.ceof, s.cw, s.cs, s.ss, s.rst, s.lost,
+             sname(w.server.phase()), cname(w.client.phase()), w.respbytes.len() as i64];
+    v.iter().map(|x| x.to_string()).collect::<Vec<String>>().join(" ")
+}
+fn parse(v: &[i64]) -> S {
+    S { a: v[0], r: v[1], fed: v[2], seof: v[3], resp: v[4], t: v[5], u: v[6], ceof: v[7], cw: v[8], cs: v[9], ss: v[10], rst: v[11], lost: v[12] }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args[0] == "tcp" { tcp::run(&args[1..]); return; }
+    let v: Vec<i64> = args[1..].iter().map(|a| a.parse::<i64>().unwrap()).collect();
+    let c = Cfg { right_host: v[0] == 1, body: v[1] as usize, extra: v[2] as usize, chunk: v[3] as usize,
+                  cap: v[4] as usize, linger: v[5] == 1, keep_reading: v[6] == 1, purge: v[7] == 1 };
+    let zero = parse(&[0; 13]);
+    if args[0] == "start" {
+        println!("1");
+        println!("@ {}", show(&c, &zero));
+        return;
+    }
+    assert!(args[0] == "step");
+    let rs = rows(&c, &parse(&v[PARAMS..]));
+    println!("{}", rs.len());
+    for (name, n) in rs { println!("{} {}", name, show(&c, &n)); }
+}

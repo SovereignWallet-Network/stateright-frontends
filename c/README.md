@@ -54,5 +54,8 @@ if (sr_query(m, "can recover", SR_CTLSTAR, agef, NULL, 0))
     fprintf(stderr, "%s\n", sr_error(m));
 ```
 
-CTL* accepts state atoms without fairness assumptions. The upstream backend
-returns `Inconclusive` for CTL* queries.
+Build CTL* formulas from state atoms. Pass `sr_fair` classes as for `SR_LTL` to
+restrict every path quantifier to fair paths. A violation may then include a
+path with a repeating cycle. Fairness on CTL* needs a library and
+engine from this source revision. v0.5.0 rejects it.
+The upstream backend returns `Inconclusive` for CTL* queries.

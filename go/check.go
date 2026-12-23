@@ -3,6 +3,7 @@ package stateright
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-const protocol = "stateright/1"
+const protocol = "stateright/2"
 
 // Formula nodes are transmitted in postorder. Predicate IDs refer to slots in
 // this array. Only IDs, action labels and valuations cross the process boundary.
@@ -38,19 +39,11 @@ type request struct {
 	Nodes   []node  `json:"nodes"`
 	Queries []query `json:"queries"`
 }
-type action struct {
-	Name string `json:"name"`
-	To   int    `json:"to"`
-	True []int  `json:"truth"`
-}
-type row struct {
-	True    []int    `json:"truth"`
-	Actions []action `json:"actions"`
-}
 type response struct {
 	Backend  string        `json:"backend"`
 	Version  string        `json:"version"`
 	Expand   *int          `json:"expand"`
+	Count    int           `json:"count"`
 	Complete *Stats        `json:"complete"`
 	Results  []Result[int] `json:"results"`
 }
@@ -59,7 +52,43 @@ type session[S any] struct {
 	model  Model[S]
 	ids    map[any]int
 	states []S
-	exprs  []*expr[S]
+	// Atoms by node ID, in the order used for truth lists.
+	onState, onStep []atom[S]
+	block           block
+	failedRow       int
+	failure         error
+}
+type atom[S any] struct {
+	id int
+	*expr[S]
+}
+
+// Rows name their action and truth values by a kind number. Few kinds occur in a graph.
+type actionKind struct {
+	Name string `json:"name"`
+	True []int  `json:"truth"`
+}
+type block struct {
+	kinds           [2]map[string]uint32 // Of states and of actions.
+	states          [][]int              // Kinds the engine has not seen.
+	actions         []actionKind
+	truth           []int
+	key, body, wire []byte
+}
+
+// kind numbers the current truth list, combined with a name for actions.
+func (b *block) kind(set int, name string) (id uint32, isNew bool) {
+	b.key = binary.AppendUvarint(b.key[:0], uint64(len(b.truth)))
+	for _, i := range b.truth {
+		b.key = binary.AppendUvarint(b.key, uint64(i))
+	}
+	b.key = append(b.key, name...)
+	id, ok := b.kinds[set][string(b.key)]
+	if !ok {
+		id = uint32(len(b.kinds[set]))
+		b.kinds[set][string(b.key)] = id
+	}
+	return id, !ok
 }
 
 func (s *session[S]) intern(v S) (int, error) {
@@ -125,7 +154,12 @@ func (s *session[S]) prepare(opt Options, props []Property[S]) (request, error) 
 		id := len(r.Nodes)
 		seen[e] = id
 		r.Nodes = append(r.Nodes, n)
-		s.exprs = append(s.exprs, e)
+		if e.state != nil {
+			s.onState = append(s.onState, atom[S]{id, e})
+		}
+		if e.step != nil {
+			s.onStep = append(s.onStep, atom[S]{id, e})
+		}
 		return id, nil
 	}
 
@@ -152,41 +186,99 @@ func (s *session[S]) prepare(opt Options, props []Property[S]) (request, error) 
 	return r, nil
 }
 
-func (s *session[S]) expand(ctx context.Context, id int) (row, error) {
-	r := row{True: []int{}, Actions: []action{}}
-	if id < 0 || id >= len(s.states) {
-		return r, fmt.Errorf("unknown state %d", id)
-	}
-	v := s.states[id]
-	for j, p := range s.exprs {
-		if p.state != nil && p.state(v) {
-			r.True = append(r.True, j)
+// expand appends the row of one state to the current block.
+func (s *session[S]) expand(ctx context.Context, id int) error {
+	b, v := &s.block, s.states[id]
+	b.truth = b.truth[:0]
+	for _, p := range s.onState {
+		if p.state(v) {
+			b.truth = append(b.truth, p.id)
 		}
+	}
+	kind, isNew := b.kind(0, "")
+	if isNew {
+		b.states = append(b.states, append([]int{}, b.truth...))
 	}
 	next, err := s.model.Next(v)
 	if err != nil {
-		return r, fmt.Errorf("expand state %d: %w", id, err)
+		return fmt.Errorf("expand state %d: %w", id, err)
 	}
+	b.body = binary.LittleEndian.AppendUint32(b.body, kind)
+	b.body = binary.LittleEndian.AppendUint32(b.body, uint32(len(next)))
 	for _, t := range next {
 		if err := ctx.Err(); err != nil {
-			return r, err
+			return err
 		}
 		if t.Action == "" || !utf8.ValidString(t.Action) {
-			return r, fmt.Errorf("invalid action name at state %d", id)
+			return fmt.Errorf("invalid action name at state %d", id)
 		}
 		to, err := s.intern(t.To)
 		if err != nil {
-			return r, err
+			return err
 		}
-		a := action{Name: t.Action, To: to, True: []int{}}
-		for j, p := range s.exprs {
-			if p.step != nil && p.step(v, t.Action, t.To) {
-				a.True = append(a.True, j)
+		b.truth = b.truth[:0]
+		for _, p := range s.onStep {
+			if p.step(v, t.Action, t.To) {
+				b.truth = append(b.truth, p.id)
 			}
 		}
-		r.Actions = append(r.Actions, a)
+		kind, isNew := b.kind(1, t.Action)
+		if isNew {
+			b.actions = append(b.actions, actionKind{t.Action, append([]int{}, b.truth...)})
+		}
+		b.body = binary.LittleEndian.AppendUint32(b.body, kind)
+		b.body = binary.LittleEndian.AppendUint32(b.body, uint32(to))
 	}
-	return r, nil
+	return nil
+}
+
+// A block ends early at this many bytes, so large rows do not pile up.
+const blockBytes = 1 << 20
+
+// rows encodes the row of from and of the known states after it, at most count.
+func (s *session[S]) rows(ctx context.Context, from, count int) ([]byte, error) {
+	if from < 0 || from >= len(s.states) || count < 1 {
+		return nil, fmt.Errorf("invalid request for %d states from %d", count, from)
+	}
+	b := &s.block
+	b.body = b.body[:0]
+	n := 0
+	for ; n < count && from+n < len(s.states) && len(b.body) < blockBytes; n++ {
+		if s.failure != nil && from+n == s.failedRow {
+			if n != 0 {
+				break
+			}
+			return nil, s.failure
+		}
+		end := len(b.body)
+		if err := s.expand(ctx, from+n); err != nil {
+			if n == 0 || ctx.Err() != nil {
+				return nil, err
+			}
+			// Only propagate this failure if the search reaches its row.
+			s.failedRow, s.failure = from+n, err
+			b.body = b.body[:end]
+			break
+		}
+	}
+	var kinds []byte
+	if len(b.states)+len(b.actions) > 0 {
+		var err error
+		kinds, err = json.Marshal(struct {
+			States  [][]int      `json:"states"`
+			Actions []actionKind `json:"actions"`
+		}{append([][]int{}, b.states...), append([]actionKind{}, b.actions...)})
+		if err != nil {
+			return nil, err
+		}
+		b.states, b.actions = nil, nil
+	}
+	b.wire = b.wire[:0]
+	for _, x := range []int{n, len(kinds), len(b.body) / 4} {
+		b.wire = binary.LittleEndian.AppendUint32(b.wire, uint32(x))
+	}
+	b.wire = append(append(b.wire, kinds...), b.body...)
+	return b.wire, nil
 }
 
 func (s *session[S]) decode(t *Trace[int]) (*Trace[S], error) {
@@ -215,6 +307,7 @@ func (s *session[S]) decode(t *Trace[int]) (*Trace[S], error) {
 // error and no verdicts. Cancellation cannot preempt a running Go callback.
 func Check[S any](ctx context.Context, m Model[S], opt Options, props ...Property[S]) (*Report[S], error) {
 	s := session[S]{model: m, ids: map[any]int{}}
+	s.block.kinds = [2]map[string]uint32{{}, {}}
 	req, err := s.prepare(opt, props)
 	if err != nil {
 		return nil, err
@@ -288,11 +381,11 @@ func Check[S any](ctx context.Context, m Model[S], opt Options, props ...Propert
 		if msg.Expand == nil {
 			break
 		}
-		r, err := s.expand(ctx, *msg.Expand)
+		rows, err := s.rows(ctx, *msg.Expand, msg.Count)
 		if err != nil {
 			return nil, err
 		}
-		if err = send.Encode(r); err != nil {
+		if _, err = in.Write(rows); err != nil {
 			return nil, fail(err)
 		}
 	}
@@ -324,7 +417,7 @@ func Check[S any](ctx context.Context, m Model[S], opt Options, props ...Propert
 		case Verified, Unreachable:
 			ok = msg.Complete != nil && x.Trace == nil && (x.Verdict == Unreachable) == (p.kind == "reach")
 		case Witness, Violated:
-			ok = msg.Complete != nil && x.Trace != nil && (x.Verdict == Witness) == (p.kind == "reach") && (len(x.Trace.Cycle) > 0) == (p.kind == "ltl")
+			ok = msg.Complete != nil && x.Trace != nil && (x.Verdict == Witness) == (p.kind == "reach") && p.cycleAllowed(len(x.Trace.Cycle) > 0)
 		}
 		if !ok {
 			return nil, fmt.Errorf("stateright: invalid result for %q", p.name)

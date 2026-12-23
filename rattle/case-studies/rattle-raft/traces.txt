@@ -1,0 +1,409 @@
+
+### 1 partition heals / shipped
+    params {'timed': 1, 't1': 5, 't2': 8, 't3': 11, 'heartbeat': 2, 'proposals': 1, 'isolations': 1, 'outage': 16} fixes=[]
+  [stateright-tl] 2217 states, 3891 edges, 0.8s
+    Violated     leader always eventually exists
+       n1:F t0 last0 ci0 snap0 el0 | n2:F t0 last0 ci0 snap0 el0 | n3:F t0 last0 ci0 snap0 el0
+   tick                               n1:F t0 last0 ci0 snap0 el1 | n2:F t0 last0 ci0 snap0 el1 | n3:F t0 last0 ci0 snap0 el1
+   tick                               n1:F t0 last0 ci0 snap0 el2 | n2:F t0 last0 ci0 snap0 el2 | n3:F t0 last0 ci0 snap0 el2
+   tick                               n1:F t0 last0 ci0 snap0 el3 | n2:F t0 last0 ci0 snap0 el3 | n3:F t0 last0 ci0 snap0 el3
+   tick                               n1:F t0 last0 ci0 snap0 el4 | n2:F t0 last0 ci0 snap0 el4 | n3:F t0 last0 ci0 snap0 el4
+   isolate-1                          n1:F! t0 last0 ci0 snap0 el4 | n2:F t0 last0 ci0 snap0 el4 | n3:F t0 last0 ci0 snap0 el4
+   tick                               n1:C! t1 last0 ci0 snap0 el0 | n2:F t0 last0 ci0 snap0 el5 | n3:F t0 last0 ci0 snap0 el5
+   tick                               n1:C! t1 last0 ci0 snap0 el1 | n2:F t0 last0 ci0 snap0 el6 | n3:F t0 last0 ci0 snap0 el6
+   tick                               n1:C! t1 last0 ci0 snap0 el2 | n2:F t0 last0 ci0 snap0 el7 | n3:F t0 last0 ci0 snap0 el7
+   tick                               n1:C! t1 last0 ci0 snap0 el3 | n2:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n3:F t1 last0 ci0 snap0 el0
+   tick                               n1:C! t1 last0 ci0 snap0 el4 | n2:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n3:F t1 last0 ci0 snap0 el1
+   tick                               n1:C! t2 last0 ci0 snap0 el0 | n2:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n3:F t1 last0 ci0 snap0 el0
+   tick                               n1:C! t2 last0 ci0 snap0 el1 | n2:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n3:F t1 last0 ci0 snap0 el1
+   tick                               n1:C! t2 last0 ci0 snap0 el2 | n2:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n3:F t1 last0 ci0 snap0 el0
+   tick                               n1:C! t2 last0 ci0 snap0 el3 | n2:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n3:F t1 last0 ci0 snap0 el1
+   tick                               n1:C! t2 last0 ci0 snap0 el4 | n2:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n3:F t1 last0 ci0 snap0 el0
+   heal                               n1:C t2 last0 ci0 snap0 el4 | n2:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n3:F t1 last0 ci0 snap0 el0
+   propose-2                          n1:C t2 last0 ci0 snap0 el4 | n2:F t2 last1 ci0 snap0 el0 | n3:F t1 last1 ci0 snap0 el0
+   tick                               n1:C t2 last0 ci0 snap0 el0 | n2:F t2 last1 ci0 snap0 el0 | n3:F t2 last1 ci0 snap0 el0
+   -- repeats forever --
+   tick                               n1:C t2 last0 ci0 snap0 el1 | n2:F t2 last1 ci0 snap0 el1 | n3:F t2 last1 ci0 snap0 el1
+   tick                               n1:C t2 last0 ci0 snap0 el2 | n2:F t2 last1 ci0 snap0 el2 | n3:F t2 last1 ci0 snap0 el2
+   tick                               n1:C t2 last0 ci0 snap0 el3 | n2:F t2 last1 ci0 snap0 el3 | n3:F t2 last1 ci0 snap0 el3
+   tick                               n1:C t2 last0 ci0 snap0 el4 | n2:F t2 last1 ci0 snap0 el4 | n3:F t2 last1 ci0 snap0 el4
+   tick                               n1:C t2 last0 ci0 snap0 el0 | n2:F t2 last1 ci0 snap0 el0 | n3:F t2 last1 ci0 snap0 el0
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+  [stateright] 2217 states, 3891 edges, 0.5s
+    Violated     leader always eventually exists
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+
+### 1 partition heals / timer fix
+    params {'timed': 1, 't1': 5, 't2': 8, 't3': 11, 'heartbeat': 2, 'proposals': 1, 'isolations': 1, 'outage': 16} fixes=['timer']
+  [stateright-tl] 2309 states, 3983 edges, 0.4s
+    Verified     leader always eventually exists
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+  [stateright] 2309 states, 3983 edges, 0.5s
+    Verified     leader always eventually exists
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+
+### 2 lost acks + compaction / shipped
+    params {'timed': 1, 't1': 5, 't2': 8, 't3': 11, 'heartbeat': 2, 'proposals': 2, 'compactions': 1, 'drops': 2} fixes=[]
+  [stateright-tl] 977 states, 2778 edges, 0.4s
+    Verified     leader always eventually exists
+    Violated     followers always eventually hold the leader's log
+       n1:F t0 last0 ci0 snap0 el0 | n2:F t0 last0 ci0 snap0 el0 | n3:F t0 last0 ci0 snap0 el0
+   tick                               n1:F t0 last0 ci0 snap0 el1 | n2:F t0 last0 ci0 snap0 el1 | n3:F t0 last0 ci0 snap0 el1
+   tick                               n1:F t0 last0 ci0 snap0 el2 | n2:F t0 last0 ci0 snap0 el2 | n3:F t0 last0 ci0 snap0 el2
+   tick                               n1:F t0 last0 ci0 snap0 el3 | n2:F t0 last0 ci0 snap0 el3 | n3:F t0 last0 ci0 snap0 el3
+   tick                               n1:F t0 last0 ci0 snap0 el4 | n2:F t0 last0 ci0 snap0 el4 | n3:F t0 last0 ci0 snap0 el4
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F t1 last0 ci0 snap0 el0 | n3:F t1 last0 ci0 snap0 el0
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F t1 last0 ci0 snap0 el1 | n3:F t1 last0 ci0 snap0 el1
+   propose-1-losing-sends-of-2        n1:L t1 last1 ci1 snap0 el0 next[2, 1, 2] match[1, 0, 1] | n2:F t1 last1 ci0 snap0 el0 | n3:F t1 last1 ci0 snap0 el0
+   tick-losing-sends-of-2             n1:L t1 last1 ci1 snap0 el0 next[2, 1, 2] match[1, 0, 1] | n2:F t1 last1 ci1 snap0 el0 | n3:F t1 last1 ci1 snap0 el0
+   tick                               n1:L t1 last1 ci1 snap0 el0 next[2, 1, 2] match[1, 0, 1] | n2:F t1 last1 ci1 snap0 el1 | n3:F t1 last1 ci1 snap0 el1
+   compact-1                          n1:L t1 last1 ci1 snap1 el0 next[2, 1, 2] match[1, 0, 1] | n2:F t1 last1 ci1 snap0 el1 | n3:F t1 last1 ci1 snap0 el1
+   propose-1                          n1:L t1 last2 ci2 snap1 el0 next[3, 1, 3] match[2, 0, 2] | n2:F t1 last1 ci1 snap0 el0 | n3:F t1 last2 ci1 snap0 el0
+   tick                               n1:L t1 last2 ci2 snap1 el0 next[3, 1, 3] match[2, 0, 2] | n2:F t1 last1 ci1 snap0 el0 | n3:F t1 last2 ci2 snap0 el0
+   -- repeats forever --
+   tick                               n1:L t1 last2 ci2 snap1 el0 next[3, 1, 3] match[2, 0, 2] | n2:F t1 last1 ci1 snap0 el1 | n3:F t1 last2 ci2 snap0 el1
+   tick                               n1:L t1 last2 ci2 snap1 el0 next[3, 1, 3] match[2, 0, 2] | n2:F t1 last1 ci1 snap0 el0 | n3:F t1 last2 ci2 snap0 el0
+    Verified     no own-term entry stays uncommitted forever
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+  [stateright] 977 states, 2778 edges, 0.3s
+    Verified     leader always eventually exists
+    Violated     followers always eventually hold the leader's log
+    Verified     no own-term entry stays uncommitted forever
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+
+### 2 lost acks + compaction / snapshot fix
+    params {'timed': 1, 't1': 5, 't2': 8, 't3': 11, 'heartbeat': 2, 'proposals': 2, 'compactions': 1, 'drops': 2} fixes=['snapshot']
+  [stateright-tl] 973 states, 2774 edges, 0.3s
+    Verified     leader always eventually exists
+    Verified     followers always eventually hold the leader's log
+    Verified     no own-term entry stays uncommitted forever
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+  [stateright] 973 states, 2774 edges, 0.4s
+    Verified     leader always eventually exists
+    Verified     followers always eventually hold the leader's log
+    Verified     no own-term entry stays uncommitted forever
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+
+### 2 with only one lossy moment / shipped
+    params {'timed': 1, 't1': 5, 't2': 8, 't3': 11, 'heartbeat': 2, 'proposals': 2, 'compactions': 1, 'drops': 1} fixes=[]
+  [stateright-tl] 287 states, 705 edges, 0.1s
+    Verified     leader always eventually exists
+    Verified     followers always eventually hold the leader's log
+    Verified     no own-term entry stays uncommitted forever
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+  [stateright] 287 states, 705 edges, 0.1s
+    Verified     leader always eventually exists
+    Verified     followers always eventually hold the leader's log
+    Verified     no own-term entry stays uncommitted forever
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+
+### 2+4 then one node dies / timer fix only
+    params {'timed': 1, 't1': 5, 't2': 8, 't3': 11, 'heartbeat': 2, 'proposals': 2, 'compactions': 1, 'drops': 2, 'stops': 1} fixes=['timer']
+  [stateright-tl] 7293 states, 20437 edges, 2.2s
+    Verified     leader always eventually exists
+    Violated     followers always eventually hold the leader's log
+       n1:F t0 last0 ci0 snap0 el0 | n2:F t0 last0 ci0 snap0 el0 | n3:F t0 last0 ci0 snap0 el0
+   tick                               n1:F t0 last0 ci0 snap0 el1 | n2:F t0 last0 ci0 snap0 el1 | n3:F t0 last0 ci0 snap0 el1
+   tick                               n1:F t0 last0 ci0 snap0 el2 | n2:F t0 last0 ci0 snap0 el2 | n3:F t0 last0 ci0 snap0 el2
+   tick                               n1:F t0 last0 ci0 snap0 el3 | n2:F t0 last0 ci0 snap0 el3 | n3:F t0 last0 ci0 snap0 el3
+   tick                               n1:F t0 last0 ci0 snap0 el4 | n2:F t0 last0 ci0 snap0 el4 | n3:F t0 last0 ci0 snap0 el4
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F t1 last0 ci0 snap0 el0 | n3:F t1 last0 ci0 snap0 el0
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F t1 last0 ci0 snap0 el1 | n3:F t1 last0 ci0 snap0 el1
+   propose-1-losing-sends-of-2        n1:L t1 last1 ci1 snap0 el0 next[2, 1, 2] match[1, 0, 1] | n2:F t1 last1 ci0 snap0 el0 | n3:F t1 last1 ci0 snap0 el0
+   tick-losing-sends-of-2             n1:L t1 last1 ci1 snap0 el0 next[2, 1, 2] match[1, 0, 1] | n2:F t1 last1 ci1 snap0 el0 | n3:F t1 last1 ci1 snap0 el0
+   compact-1                          n1:L t1 last1 ci1 snap1 el0 next[2, 1, 2] match[1, 0, 1] | n2:F t1 last1 ci1 snap0 el0 | n3:F t1 last1 ci1 snap0 el0
+   propose-1                          n1:L t1 last2 ci2 snap1 el0 next[3, 1, 3] match[2, 0, 2] | n2:F t1 last1 ci1 snap0 el0 | n3:F t1 last2 ci1 snap0 el0
+   stop-3                             n1:L t1 last2 ci2 snap1 el0 next[3, 1, 3] match[2, 0, 2] | n2:F t1 last1 ci1 snap0 el0 | n3:down
+   -- repeats forever --
+   tick                               n1:L t1 last2 ci2 snap1 el0 next[3, 1, 3] match[2, 0, 2] | n2:F t1 last1 ci1 snap0 el1 | n3:down
+   tick                               n1:L t1 last2 ci2 snap1 el0 next[3, 1, 3] match[2, 0, 2] | n2:F t1 last1 ci1 snap0 el0 | n3:down
+    Violated     no own-term entry stays uncommitted forever
+       n1:F t0 last0 ci0 snap0 el0 | n2:F t0 last0 ci0 snap0 el0 | n3:F t0 last0 ci0 snap0 el0
+   tick                               n1:F t0 last0 ci0 snap0 el1 | n2:F t0 last0 ci0 snap0 el1 | n3:F t0 last0 ci0 snap0 el1
+   tick                               n1:F t0 last0 ci0 snap0 el2 | n2:F t0 last0 ci0 snap0 el2 | n3:F t0 last0 ci0 snap0 el2
+   tick                               n1:F t0 last0 ci0 snap0 el3 | n2:F t0 last0 ci0 snap0 el3 | n3:F t0 last0 ci0 snap0 el3
+   tick                               n1:F t0 last0 ci0 snap0 el4 | n2:F t0 last0 ci0 snap0 el4 | n3:F t0 last0 ci0 snap0 el4
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F t1 last0 ci0 snap0 el0 | n3:F t1 last0 ci0 snap0 el0
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F t1 last0 ci0 snap0 el1 | n3:F t1 last0 ci0 snap0 el1
+   propose-1-losing-sends-of-2        n1:L t1 last1 ci1 snap0 el0 next[2, 1, 2] match[1, 0, 1] | n2:F t1 last1 ci0 snap0 el0 | n3:F t1 last1 ci0 snap0 el0
+   tick-losing-sends-of-2             n1:L t1 last1 ci1 snap0 el0 next[2, 1, 2] match[1, 0, 1] | n2:F t1 last1 ci1 snap0 el0 | n3:F t1 last1 ci1 snap0 el0
+   compact-1                          n1:L t1 last1 ci1 snap1 el0 next[2, 1, 2] match[1, 0, 1] | n2:F t1 last1 ci1 snap0 el0 | n3:F t1 last1 ci1 snap0 el0
+   stop-3                             n1:L t1 last1 ci1 snap1 el0 next[2, 1, 2] match[1, 0, 1] | n2:F t1 last1 ci1 snap0 el0 | n3:down
+   propose-1                          n1:L t1 last2 ci1 snap1 el0 next[3, 1, 2] match[2, 0, 1] | n2:F t1 last1 ci1 snap0 el0 | n3:down
+   tick                               n1:L t1 last2 ci1 snap1 el0 next[3, 1, 2] match[2, 0, 1] | n2:F t1 last1 ci1 snap0 el1 | n3:down
+   -- repeats forever --
+   tick                               n1:L t1 last2 ci1 snap1 el0 next[3, 1, 2] match[2, 0, 1] | n2:F t1 last1 ci1 snap0 el0 | n3:down
+   tick                               n1:L t1 last2 ci1 snap1 el0 next[3, 1, 2] match[2, 0, 1] | n2:F t1 last1 ci1 snap0 el1 | n3:down
+    Violated     no inherited entry stays uncommitted forever
+       n1:F t0 last0 ci0 snap0 el0 | n2:F t0 last0 ci0 snap0 el0 | n3:F t0 last0 ci0 snap0 el0
+   tick                               n1:F t0 last0 ci0 snap0 el1 | n2:F t0 last0 ci0 snap0 el1 | n3:F t0 last0 ci0 snap0 el1
+   tick                               n1:F t0 last0 ci0 snap0 el2 | n2:F t0 last0 ci0 snap0 el2 | n3:F t0 last0 ci0 snap0 el2
+   tick                               n1:F t0 last0 ci0 snap0 el3 | n2:F t0 last0 ci0 snap0 el3 | n3:F t0 last0 ci0 snap0 el3
+   tick                               n1:F t0 last0 ci0 snap0 el4 | n2:F t0 last0 ci0 snap0 el4 | n3:F t0 last0 ci0 snap0 el4
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F t1 last0 ci0 snap0 el0 | n3:F t1 last0 ci0 snap0 el0
+   propose-1                          n1:L t1 last1 ci1 snap0 el0 next[2, 2, 2] match[1, 1, 1] | n2:F t1 last1 ci0 snap0 el0 | n3:F t1 last1 ci0 snap0 el0
+   propose-1                          n1:L t1 last2 ci2 snap0 el0 next[3, 3, 3] match[2, 2, 2] | n2:F t1 last2 ci1 snap0 el0 | n3:F t1 last2 ci1 snap0 el0
+   tick                               n1:L t1 last2 ci2 snap0 el0 next[3, 3, 3] match[2, 2, 2] | n2:F t1 last2 ci1 snap0 el1 | n3:F t1 last2 ci1 snap0 el1
+   tick-losing-sends-of-1             n1:L t1 last2 ci2 snap0 el0 next[3, 3, 3] match[2, 2, 2] | n2:F t1 last2 ci1 snap0 el2 | n3:F t1 last2 ci1 snap0 el2
+   tick                               n1:L t1 last2 ci2 snap0 el0 next[3, 3, 3] match[2, 2, 2] | n2:F t1 last2 ci1 snap0 el3 | n3:F t1 last2 ci1 snap0 el3
+   tick-losing-sends-of-1             n1:L t1 last2 ci2 snap0 el0 next[3, 3, 3] match[2, 2, 2] | n2:F t1 last2 ci1 snap0 el4 | n3:F t1 last2 ci1 snap0 el4
+   tick                               n1:L t1 last2 ci2 snap0 el0 next[3, 3, 3] match[2, 2, 2] | n2:F t1 last2 ci1 snap0 el5 | n3:F t1 last2 ci1 snap0 el5
+   compact-1                          n1:L t1 last2 ci2 snap2 el0 next[3, 3, 3] match[2, 2, 2] | n2:F t1 last2 ci1 snap0 el5 | n3:F t1 last2 ci1 snap0 el5
+   stop-1                             n1:down | n2:F t1 last2 ci1 snap0 el5 | n3:F t1 last2 ci1 snap0 el5
+   tick                               n1:down | n2:F t1 last2 ci1 snap0 el6 | n3:F t1 last2 ci1 snap0 el6
+   tick                               n1:down | n2:F t1 last2 ci1 snap0 el7 | n3:F t1 last2 ci1 snap0 el7
+   tick                               n1:down | n2:L t2 last2 ci1 snap0 el0 next[3, 3, 3] match[0, 2, 2] | n3:F t2 last2 ci1 snap0 el0
+   tick                               n1:down | n2:L t2 last2 ci1 snap0 el0 next[3, 3, 3] match[0, 2, 2] | n3:F t2 last2 ci1 snap0 el1
+   -- repeats forever --
+   tick                               n1:down | n2:L t2 last2 ci1 snap0 el0 next[3, 3, 3] match[0, 2, 2] | n3:F t2 last2 ci1 snap0 el0
+   tick                               n1:down | n2:L t2 last2 ci1 snap0 el0 next[3, 3, 3] match[0, 2, 2] | n3:F t2 last2 ci1 snap0 el1
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+  [stateright] 7293 states, 20437 edges, 2.0s
+    Verified     leader always eventually exists
+    Violated     followers always eventually hold the leader's log
+    Violated     no own-term entry stays uncommitted forever
+    Violated     no inherited entry stays uncommitted forever
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+
+### 2+4 then one node dies / both fixes
+    params {'timed': 1, 't1': 5, 't2': 8, 't3': 11, 'heartbeat': 2, 'proposals': 2, 'compactions': 1, 'drops': 2, 'stops': 1} fixes=['timer', 'snapshot']
+  [stateright-tl] 7264 states, 20396 edges, 2.4s
+    Verified     leader always eventually exists
+    Verified     followers always eventually hold the leader's log
+    Verified     no own-term entry stays uncommitted forever
+    Violated     no inherited entry stays uncommitted forever
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+  [stateright] 7264 states, 20396 edges, 2.2s
+    Verified     leader always eventually exists
+    Verified     followers always eventually hold the leader's log
+    Verified     no own-term entry stays uncommitted forever
+    Violated     no inherited entry stays uncommitted forever
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+
+### 3 restart, RaftNode::new, lockstep
+    params {'timed': 1, 't1': 5, 't2': 8, 't3': 11, 'heartbeat': 2, 'proposals': 2, 'restarts': 1, 'isolations': 1, 'outage': 6} fixes=[]
+  [stateright-tl] 25188 states, 48741 edges, 5.5s
+    Verified     election safety: one leader per term
+    Violated     log matching
+       n1:F t0 last0 ci0 snap0 el0 | n2:F t0 last0 ci0 snap0 el0 | n3:F t0 last0 ci0 snap0 el0
+   tick                               n1:F t0 last0 ci0 snap0 el1 | n2:F t0 last0 ci0 snap0 el1 | n3:F t0 last0 ci0 snap0 el1
+   tick                               n1:F t0 last0 ci0 snap0 el2 | n2:F t0 last0 ci0 snap0 el2 | n3:F t0 last0 ci0 snap0 el2
+   tick                               n1:F t0 last0 ci0 snap0 el3 | n2:F t0 last0 ci0 snap0 el3 | n3:F t0 last0 ci0 snap0 el3
+   tick                               n1:F t0 last0 ci0 snap0 el4 | n2:F t0 last0 ci0 snap0 el4 | n3:F t0 last0 ci0 snap0 el4
+   isolate-2                          n1:F t0 last0 ci0 snap0 el4 | n2:F! t0 last0 ci0 snap0 el4 | n3:F t0 last0 ci0 snap0 el4
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F! t0 last0 ci0 snap0 el5 | n3:F t1 last0 ci0 snap0 el0
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F! t0 last0 ci0 snap0 el6 | n3:F t1 last0 ci0 snap0 el1
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F! t0 last0 ci0 snap0 el7 | n3:F t1 last0 ci0 snap0 el0
+   propose-1                          n1:L t1 last1 ci1 snap0 el0 next[2, 1, 2] match[1, 0, 1] | n2:F! t0 last0 ci0 snap0 el7 | n3:F t1 last1 ci0 snap0 el0
+   heal                               n1:L t1 last1 ci1 snap0 el0 next[2, 1, 2] match[1, 0, 1] | n2:F t0 last0 ci0 snap0 el7 | n3:F t1 last1 ci0 snap0 el0
+   restart-1                          n1:F t0 last0 ci0 snap0 el0 | n2:F t0 last0 ci0 snap0 el7 | n3:F t1 last1 ci0 snap0 el0
+   tick                               n1:F t1 last0 ci0 snap0 el0 | n2:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n3:F t1 last1 ci0 snap0 el0
+   propose-2                          n1:F t1 last1 ci0 snap0 el0 | n2:L t1 last1 ci1 snap0 el0 next[2, 2, 2] match[1, 1, 1] | n3:F t1 last1 ci0 snap0 el0
+    Violated     state machine safety: same value applied at each index
+       n1:F t0 last0 ci0 snap0 el0 | n2:F t0 last0 ci0 snap0 el0 | n3:F t0 last0 ci0 snap0 el0
+   tick                               n1:F t0 last0 ci0 snap0 el1 | n2:F t0 last0 ci0 snap0 el1 | n3:F t0 last0 ci0 snap0 el1
+   tick                               n1:F t0 last0 ci0 snap0 el2 | n2:F t0 last0 ci0 snap0 el2 | n3:F t0 last0 ci0 snap0 el2
+   tick                               n1:F t0 last0 ci0 snap0 el3 | n2:F t0 last0 ci0 snap0 el3 | n3:F t0 last0 ci0 snap0 el3
+   tick                               n1:F t0 last0 ci0 snap0 el4 | n2:F t0 last0 ci0 snap0 el4 | n3:F t0 last0 ci0 snap0 el4
+   isolate-2                          n1:F t0 last0 ci0 snap0 el4 | n2:F! t0 last0 ci0 snap0 el4 | n3:F t0 last0 ci0 snap0 el4
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F! t0 last0 ci0 snap0 el5 | n3:F t1 last0 ci0 snap0 el0
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F! t0 last0 ci0 snap0 el6 | n3:F t1 last0 ci0 snap0 el1
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F! t0 last0 ci0 snap0 el7 | n3:F t1 last0 ci0 snap0 el0
+   propose-1                          n1:L t1 last1 ci1 snap0 el0 next[2, 1, 2] match[1, 0, 1] | n2:F! t0 last0 ci0 snap0 el7 | n3:F t1 last1 ci0 snap0 el0
+   heal                               n1:L t1 last1 ci1 snap0 el0 next[2, 1, 2] match[1, 0, 1] | n2:F t0 last0 ci0 snap0 el7 | n3:F t1 last1 ci0 snap0 el0
+   restart-1                          n1:F t0 last0 ci0 snap0 el0 | n2:F t0 last0 ci0 snap0 el7 | n3:F t1 last1 ci0 snap0 el0
+   tick                               n1:F t1 last0 ci0 snap0 el0 | n2:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n3:F t1 last1 ci0 snap0 el0
+   propose-2                          n1:F t1 last1 ci0 snap0 el0 | n2:L t1 last1 ci1 snap0 el0 next[2, 2, 2] match[1, 1, 1] | n3:F t1 last1 ci0 snap0 el0
+    Verified     no gap in applied entries
+    Violated     leader completeness
+       n1:F t0 last0 ci0 snap0 el0 | n2:F t0 last0 ci0 snap0 el0 | n3:F t0 last0 ci0 snap0 el0
+   tick                               n1:F t0 last0 ci0 snap0 el1 | n2:F t0 last0 ci0 snap0 el1 | n3:F t0 last0 ci0 snap0 el1
+   tick                               n1:F t0 last0 ci0 snap0 el2 | n2:F t0 last0 ci0 snap0 el2 | n3:F t0 last0 ci0 snap0 el2
+   tick                               n1:F t0 last0 ci0 snap0 el3 | n2:F t0 last0 ci0 snap0 el3 | n3:F t0 last0 ci0 snap0 el3
+   tick                               n1:F t0 last0 ci0 snap0 el4 | n2:F t0 last0 ci0 snap0 el4 | n3:F t0 last0 ci0 snap0 el4
+   isolate-2                          n1:F t0 last0 ci0 snap0 el4 | n2:F! t0 last0 ci0 snap0 el4 | n3:F t0 last0 ci0 snap0 el4
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F! t0 last0 ci0 snap0 el5 | n3:F t1 last0 ci0 snap0 el0
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F! t0 last0 ci0 snap0 el6 | n3:F t1 last0 ci0 snap0 el1
+   tick                               n1:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n2:F! t0 last0 ci0 snap0 el7 | n3:F t1 last0 ci0 snap0 el0
+   propose-1                          n1:L t1 last1 ci1 snap0 el0 next[2, 1, 2] match[1, 0, 1] | n2:F! t0 last0 ci0 snap0 el7 | n3:F t1 last1 ci0 snap0 el0
+   heal                               n1:L t1 last1 ci1 snap0 el0 next[2, 1, 2] match[1, 0, 1] | n2:F t0 last0 ci0 snap0 el7 | n3:F t1 last1 ci0 snap0 el0
+   restart-1                          n1:F t0 last0 ci0 snap0 el0 | n2:F t0 last0 ci0 snap0 el7 | n3:F t1 last1 ci0 snap0 el0
+   tick                               n1:F t1 last0 ci0 snap0 el0 | n2:L t1 last0 ci0 snap0 el0 next[1, 1, 1] match[0, 0, 0] | n3:F t1 last1 ci0 snap0 el0
+  [stateright] 25188 states, 48741 edges, 5.5s
+    Verified     election safety: one leader per term
+    Violated     log matching
+    Violated     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Violated     leader completeness
+
+### 3 restart, state kept, lockstep
+    params {'timed': 1, 't1': 5, 't2': 8, 't3': 11, 'heartbeat': 2, 'proposals': 2, 'restarts': 1, 'keep': 1, 'isolations': 1, 'outage': 6} fixes=[]
+  [stateright-tl] 20967 states, 41175 edges, 4.1s
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+  [stateright] 20967 states, 41175 edges, 4.0s
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+
+### 5 identical timeouts, no faults / shipped
+    params {'timed': 1, 't1': 5, 't2': 5, 't3': 5, 'heartbeat': 2} fixes=[]
+  [stateright-tl] 10 states, 10 edges, 0.0s
+    Violated     leader always eventually exists
+       n1:F t0 last0 ci0 snap0 el0 | n2:F t0 last0 ci0 snap0 el0 | n3:F t0 last0 ci0 snap0 el0
+   tick                               n1:F t0 last0 ci0 snap0 el1 | n2:F t0 last0 ci0 snap0 el1 | n3:F t0 last0 ci0 snap0 el1
+   tick                               n1:F t0 last0 ci0 snap0 el2 | n2:F t0 last0 ci0 snap0 el2 | n3:F t0 last0 ci0 snap0 el2
+   tick                               n1:F t0 last0 ci0 snap0 el3 | n2:F t0 last0 ci0 snap0 el3 | n3:F t0 last0 ci0 snap0 el3
+   tick                               n1:F t0 last0 ci0 snap0 el4 | n2:F t0 last0 ci0 snap0 el4 | n3:F t0 last0 ci0 snap0 el4
+   tick                               n1:C t1 last0 ci0 snap0 el0 | n2:C t1 last0 ci0 snap0 el0 | n3:C t1 last0 ci0 snap0 el0
+   -- repeats forever --
+   tick                               n1:C t1 last0 ci0 snap0 el1 | n2:C t1 last0 ci0 snap0 el1 | n3:C t1 last0 ci0 snap0 el1
+   tick                               n1:C t1 last0 ci0 snap0 el2 | n2:C t1 last0 ci0 snap0 el2 | n3:C t1 last0 ci0 snap0 el2
+   tick                               n1:C t1 last0 ci0 snap0 el3 | n2:C t1 last0 ci0 snap0 el3 | n3:C t1 last0 ci0 snap0 el3
+   tick                               n1:C t1 last0 ci0 snap0 el4 | n2:C t1 last0 ci0 snap0 el4 | n3:C t1 last0 ci0 snap0 el4
+   tick                               n1:C t1 last0 ci0 snap0 el0 | n2:C t1 last0 ci0 snap0 el0 | n3:C t1 last0 ci0 snap0 el0
+  [stateright] 10 states, 10 edges, 0.0s
+    Violated     leader always eventually exists
+
+### all faults except crashes, lockstep / both fixes
+    params {'timed': 1, 't1': 5, 't2': 8, 't3': 11, 'heartbeat': 2, 'proposals': 2, 'compactions': 1, 'drops': 2, 'isolations': 1, 'outage': 12} fixes=['timer', 'snapshot']
+  [stateright-tl] 181350 states, 492314 edges, 60.1s
+    Verified     leader always eventually exists
+    Verified     followers always eventually hold the leader's log
+    Verified     no own-term entry stays uncommitted forever
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+  [stateright] 181350 states, 492314 edges, 60.9s
+    Verified     leader always eventually exists
+    Verified     followers always eventually hold the leader's log
+    Verified     no own-term entry stays uncommitted forever
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+
+### 3 restart, state kept, async
+    params {'t1': 3, 't2': 3, 't3': 3, 'heartbeat': 1, 'elections': 2, 'restarts': 1, 'keep': 1} fixes=[]
+  [stateright-tl] 22964 states, 109551 edges, 11.0s
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+  [stateright] 22964 states, 109551 edges, 11.2s
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+
+### crash-free safety, async, 1 election, duplicate + drop + compaction / shipped
+    params {'t1': 3, 't2': 3, 't3': 3, 'heartbeat': 1, 'elections': 1, 'proposals': 1, 'compactions': 1, 'drops': 1, 'dups': 1} fixes=[]
+  [stateright-tl] 38407 states, 186651 edges, 19.8s
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+  [stateright] 38407 states, 186651 edges, 19.8s
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+
+### crash-free safety, async, 2 elections, 1 proposal / shipped
+    params {'t1': 3, 't2': 3, 't3': 3, 'heartbeat': 1, 'elections': 2, 'proposals': 1} fixes=[]
+  [stateright-tl] 183688 states, 920214 edges, 103.6s
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+  [stateright] 183688 states, 920214 edges, 104.1s
+    Verified     election safety: one leader per term
+    Verified     log matching
+    Verified     state machine safety: same value applied at each index
+    Verified     no gap in applied entries
+    Verified     leader completeness
+
+SUMMARY (every verdict agreed between stateright-tl and stateright)
+  1 partition heals / shipped                                                        leader always eventually exists
+  1 partition heals / timer fix                                                      all verified
+  2 lost acks + compaction / shipped                                                 followers always eventually hold the leader's log
+  2 lost acks + compaction / snapshot fix                                            all verified
+  2 with only one lossy moment / shipped                                             all verified
+  2+4 then one node dies / timer fix only                                            followers always eventually hold the leader's log; no inherited entry stays uncommitted forever; no own-term entry stays uncommitted forever
+  2+4 then one node dies / both fixes                                                no inherited entry stays uncommitted forever
+  3 restart, RaftNode::new, lockstep                                                 leader completeness; log matching; state machine safety: same value applied at each index
+  3 restart, state kept, lockstep                                                    all verified
+  5 identical timeouts, no faults / shipped                                          leader always eventually exists
+  all faults except crashes, lockstep / both fixes                                   all verified
+  3 restart, state kept, async                                                       all verified
+  crash-free safety, async, 1 election, duplicate + drop + compaction / shipped      all verified
+  crash-free safety, async, 2 elections, 1 proposal / shipped                        all verified

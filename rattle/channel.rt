@@ -1,0 +1,27 @@
+// Counted rows: number of successors, then one action and target per row.
+// Argument order: start N, or step N CURRENT.
+#[unconfined]
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let command = args.next().unwrap();
+    let packets = args.next().unwrap().parse::<i64>().unwrap();
+    assert!(packets > 0);
+    if command == "start" {
+        println!("1");
+        println!("@ 0");
+        return;
+    }
+    assert!(command == "step");
+    let sent = args.next().unwrap().parse::<i64>().unwrap();
+    assert!(sent >= -packets && sent <= packets);
+    if sent == packets {
+        println!("0");
+    } else if sent >= 0 {
+        println!("2");
+        println!("loss {}", -(sent + 1));
+        println!("deliver {}", sent + 1);
+    } else {
+        println!("1");
+        println!("retry {}", -(sent + 1));
+    }
+}

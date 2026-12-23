@@ -21,6 +21,10 @@ Only the last command needs Graphviz. Open failed.html locally or share it as a 
 2. **Offline evidence validation** checks graph statistics and walks both checkers' recorded paths. It checks terminal predicates and evaluates temporal logic over the repeating cycle using fixed points. It checks enabledness and occurrence for each fairness assumption. The saved rows represent observations of your states. This check trusts those observations.
 3. **Run comparison** uses SR_REPLAY to regenerate the model and compare requests, ordered rows and verdicts. Checkers may choose different valid paths. To establish a claim after modifying the code, perform a fresh check.
 
+## Replay a Rattle mailbox failure
+
+Prepare the worker using the [Rattle guide](rattle.html) and run `python3 rattle/mailbox.py` from the checkout root with the engines and Python client available. Both checkers replay a prefix in which two sends are followed by a receive of the newer message. The FIFO variant is checked separately. Replay starts a fresh compiled worker process per requested transition, using the saved integer state tuple. It does not depend on a live mailbox process.
+
 ## What to share
 
 The file includes the graph, action names, proposition names and both reports. Review labels for application data. Keep the corresponding harness revision and any worker versions. A new language can read this format without decoding the original language's object representation.

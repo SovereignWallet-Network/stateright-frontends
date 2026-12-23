@@ -190,6 +190,61 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+// A block may reach past the state where a limit stops the search. An error
+// there must not replace the answer, whatever the block size.
+func TestErrorBeyondLimit(t *testing.T) {
+	bad := errors.New("failed transition")
+	m := sr.Model[int]{Initial: []int{0}, Next: func(s int) ([]edge, error) {
+		if s == 6 {
+			return nil, bad
+		}
+		return []edge{{Action: fmt.Sprint("go ", s), To: s + 1}, {Action: "stay", To: s}}, nil
+	}}
+	p := sr.Invariant("ok", func(int) bool { return true })
+	engine := os.Getenv("SR_ENGINE")
+	if engine == "" {
+		engine = "../engine/target/release/stateright-engine"
+	}
+	for _, size := range []string{"1", "2", "3", "4096"} {
+		t.Setenv("SR_BATCH", size)
+		for _, limit := range []sr.Limits{{States: 5}, {Depth: 5}, {Edges: 11}} {
+			expect(t, check(t, m, sr.Options{Limits: limit}, p), sr.Inconclusive)
+		}
+		if r, err := sr.Check(context.Background(), m, sr.Options{Engine: engine}, p); !errors.Is(err, bad) || r != nil {
+			t.Fatalf("block size %s: %v %v", size, r, err)
+		}
+	}
+}
+
+func TestOneTimeFailure(t *testing.T) {
+	engine := os.Getenv("SR_ENGINE")
+	if engine == "" {
+		engine = "../engine/target/release/stateright-engine"
+	}
+	for _, size := range []string{"1", "4096"} {
+		t.Setenv("SR_BATCH", size)
+		bad := errors.New("once")
+		attempts := 0
+		m := sr.Model[int]{Initial: []int{0}, Next: func(s int) ([]edge, error) {
+			if s == 2 {
+				attempts++
+				if attempts == 1 {
+					return nil, bad
+				}
+			}
+			if s == 4 {
+				return nil, nil
+			}
+			return []edge{{Action: "step", To: s + 1}}, nil
+		}}
+		p := sr.Invariant("ok", func(int) bool { return true })
+		if r, err := sr.Check(context.Background(), m, sr.Options{Engine: engine}, p); !errors.Is(err, bad) || r != nil || attempts != 1 {
+			t.Fatalf("batch %s: %d attempts, %v %v", size, attempts, r, err)
+		}
+		expect(t, check(t, m, sr.Options{Engine: engine}, p), sr.Verified)
+	}
+}
+
 func TestStateIdentity(t *testing.T) {
 	if os.Getenv("SR_ENGINE") == "" {
 		t.Setenv("SR_ENGINE", "../engine/target/release/stateright-engine")
@@ -252,5 +307,25 @@ func TestCTLStar(t *testing.T) {
 		expect(t, r, sr.Inconclusive, sr.Inconclusive, sr.Inconclusive, sr.Inconclusive, sr.Witness)
 	} else {
 		expect(t, r, sr.Verified, sr.Violated, sr.Verified, sr.Violated, sr.Witness)
+	}
+}
+
+func TestFairCTLStar(t *testing.T) {
+	m := machine([]edge{{Action: "wait", To: 0}, {Action: "recover", To: 1}}, nil)
+	took := func(name string) sr.Fairness[int] {
+		return sr.Weak(name, func(_ int, a string, _ int) bool { return a == name })
+	}
+	certain := sr.Atom("done", func(s int) bool { return s == 1 }).Eventually().ForAll()
+	r := check(t, m, sr.Options{},
+		sr.CTLStar("unfair", certain),
+		sr.CTLStar("fair", certain, took("recover")),
+		sr.CTLStar("irrelevant", certain, took("wait")))
+	if r.Backend == "stateright" {
+		expect(t, r, sr.Inconclusive, sr.Inconclusive, sr.Inconclusive)
+		return
+	}
+	expect(t, r, sr.Violated, sr.Verified, sr.Violated)
+	if len(r.Results[0].Trace.Cycle) != 0 || len(r.Results[2].Trace.Cycle) == 0 {
+		t.Fatal("only the fair violation should carry a path")
 	}
 }

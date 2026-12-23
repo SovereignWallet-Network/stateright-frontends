@@ -3,7 +3,7 @@
  <modelVersion>4.0.0</modelVersion>
  <groupId>org.anrgusc</groupId>
  <artifactId>stateright-kotlin</artifactId>
- <version>0.3.0</version>
+ <version>0.5.0</version>
  <licenses><license>
   <name>BSD-3-Clause</name>
   <url>https://github.com/ANRGUSC/stateright-frontends/blob/main/LICENSE</url>
@@ -17,7 +17,7 @@
   <dependency>
    <groupId>org.anrgusc</groupId>
    <artifactId>stateright</artifactId>
-   <version>0.3.0</version>
+   <version>0.5.0</version>
   </dependency>
   <dependency>
    <groupId>org.jetbrains.kotlin</groupId>

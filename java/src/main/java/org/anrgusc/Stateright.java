@@ -2,6 +2,8 @@ package org.anrgusc;
 
 import com.google.gson.*;
 import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.function.*;
@@ -10,8 +12,11 @@ import java.util.function.*;
 public final class Stateright {
   private Stateright() {}
 
-  private static final String VERSION = "stateright/1";
+  private static final String VERSION = "stateright/2";
   private static final Gson JSON = new GsonBuilder().setStrictness(Strictness.STRICT).create();
+
+  /** A block ends early at this many words, so large rows do not pile up. */
+  private static final int BLOCK_WORDS = 1 << 18;
 
   public enum Backend {
     BOTH("both", "stateright-both"),
@@ -221,8 +226,7 @@ public final class Stateright {
       Objects.requireNonNull(formula);
       fair = List.copyOf(fair);
       if ("ctlstar".equals(kind)) {
-        if (formula.hasStep || !fair.isEmpty())
-          throw new IllegalArgumentException("CTL* requires state atoms and no fairness");
+        if (formula.hasStep) throw new IllegalArgumentException("CTL* requires state atoms");
         if (formula.path)
           throw new IllegalArgumentException("CTL* paths require exists() or forAll()");
       } else if (formula.quantified) {
@@ -243,9 +247,13 @@ public final class Stateright {
     return new Property<>("recover", name, atom(name, p), List.of());
   }
 
-  /** Check a CTL* state formula at every initial state. */
-  public static <S> Property<S> ctlStar(String name, Formula<S> f) {
-    return new Property<>("ctlstar", name, f, List.of());
+  /**
+   * Check a CTL* state formula at every initial state. Every path quantifier ranges over the paths
+   * that satisfy all the fairness assumptions.
+   */
+  @SafeVarargs
+  public static <S> Property<S> ctlStar(String name, Formula<S> f, Fairness<S>... fair) {
+    return new Property<>("ctlstar", name, f, List.of(fair));
   }
 
   @SafeVarargs
@@ -258,6 +266,10 @@ public final class Stateright {
   private record Node(String op, String name, int left, int right) {}
 
   private record Assumption(int id, boolean strong) {}
+
+  private record ActionKind(String name, List<Integer> truth) {}
+
+  private record Kinds(List<List<Integer>> states, List<ActionKind> actions) {}
 
   private record Query(String kind, int root, List<Assumption> fair) {}
 
@@ -361,17 +373,83 @@ public final class Stateright {
             qs);
       }
 
-      Object expand(S s) {
+      // Rows name an action with its truth values by number, and likewise a state.
+      final Map<List<Integer>, Integer> stateKinds = new HashMap<>();
+      final Map<ActionKind, Integer> actionKinds = new HashMap<>();
+      // Kinds that the engine has not seen.
+      Kinds added = new Kinds(new ArrayList<>(), new ArrayList<>());
+      int[] words = new int[1024];
+      int size;
+      int failedRow = -1;
+      Throwable failure;
+
+      void put(int word) {
+        if (size == words.length) words = Arrays.copyOf(words, 2 * size);
+        words[size++] = word;
+      }
+
+      void expand(S s) {
         var labels = new ArrayList<Integer>();
         for (var f : formulas) if (f.state != null && f.state.test(s)) labels.add(ids.get(f));
-        var actions = new ArrayList<Object>();
-        for (var a : next.apply(s)) {
+        Integer kind = stateKinds.get(labels);
+        if (kind == null) {
+          kind = stateKinds.size();
+          stateKinds.put(labels, kind);
+          added.states.add(labels);
+        }
+        var row = next.apply(s);
+        put(kind);
+        put(row.size());
+        for (var a : row) {
           var truth = new ArrayList<Integer>();
           for (var f : formulas)
             if (f.step != null && f.step.test(s, a.action, a.to)) truth.add(ids.get(f));
-          actions.add(Map.of("name", a.action, "to", intern(a.to), "truth", truth));
+          var action = new ActionKind(a.action, truth);
+          kind = actionKinds.get(action);
+          if (kind == null) {
+            kind = actionKinds.size();
+            actionKinds.put(action, kind);
+            added.actions.add(action);
+          }
+          put(kind);
+          put(intern(a.to));
         }
-        return Map.of("truth", labels, "actions", actions);
+      }
+
+      /** Rows of {@code from} and of the known states after it, at most {@code count}. */
+      byte[] rows(int from, int count) throws IOException {
+        if (from < 0 || from >= states.size() || count < 1)
+          throw new IOException("invalid request for " + count + " states from " + from);
+        size = 0;
+        int n = 0;
+        for (; n < count && from + n < states.size() && size < BLOCK_WORDS; n++) {
+          if (from + n == failedRow) {
+            if (n != 0) break;
+            if (failure instanceof Error e) throw e;
+            throw (RuntimeException) failure;
+          }
+          int end = size;
+          try {
+            expand(states.get(from + n));
+          } catch (RuntimeException | Error e) {
+            if (n == 0) throw e;
+            // Only propagate this failure if the search reaches its row.
+            failedRow = from + n;
+            failure = e;
+            size = end;
+            break;
+          }
+        }
+        byte[] kinds = {};
+        if (!added.states.isEmpty() || !added.actions.isEmpty()) {
+          kinds = JSON.toJson(added).getBytes(StandardCharsets.UTF_8);
+          added = new Kinds(new ArrayList<>(), new ArrayList<>());
+        }
+        var block =
+            ByteBuffer.allocate(12 + kinds.length + 4 * size).order(ByteOrder.LITTLE_ENDIAN);
+        block.putInt(n).putInt(kinds.length).putInt(size).put(kinds);
+        block.asIntBuffer().put(words, 0, size);
+        return block.array();
       }
 
       List<Hop<S>> hops(JsonArray path) {
@@ -412,7 +490,10 @@ public final class Stateright {
                     states.get(a.get("start").getAsInt()),
                     hops(a.getAsJsonArray("prefix")),
                     hops(a.getAsJsonArray("cycle")));
-            if (t.cycle.isEmpty() == p.kind.equals("ltl")) throw new IOException("invalid cycle");
+            // A fair CTL* violation may include a path. Other branching ones do not.
+            boolean optional = p.kind.equals("ctlstar") && !p.fair.isEmpty();
+            if (!optional && t.cycle.isEmpty() == p.kind.equals("ltl"))
+              throw new IOException("invalid cycle");
             replay(t, o.mode);
           }
           boolean reach = p.kind.equals("reach");
@@ -430,14 +511,13 @@ public final class Stateright {
       }
 
       Report<S> run(Options o, List<Property<S>> props) throws IOException, InterruptedException {
-        Object reply = request(o, props);
+        byte[] reply = (JSON.toJson(request(o, props)) + "\n").getBytes(StandardCharsets.UTF_8);
         Process proc =
             new ProcessBuilder(o.engine).redirectError(ProcessBuilder.Redirect.INHERIT).start();
         try (var input = proc.inputReader(StandardCharsets.UTF_8);
-            var output = proc.outputWriter(StandardCharsets.UTF_8)) {
+            var output = proc.getOutputStream()) {
           while (true) {
-            output.write(JSON.toJson(reply));
-            output.newLine();
+            output.write(reply);
             output.flush();
             String line = input.readLine();
             if (line == null) throw new EOFException("engine closed without a report");
@@ -448,7 +528,7 @@ public final class Stateright {
               if (proc.waitFor() != 0) throw new IOException("checker failed");
               return decode(msg, o, props);
             }
-            reply = expand(states.get(msg.get("expand").getAsInt()));
+            reply = rows(msg.get("expand").getAsInt(), msg.get("count").getAsInt());
           }
         } finally {
           if (proc.isAlive()) {

@@ -24,10 +24,38 @@ go mod edit -replace "github.com/ANRGUSC/stateright-frontends/go=$root/go"
 cp "$root/go/examples/retry/main.go" .
 go mod tidy
 go run .
-classpath="$HOME/.m2/repository/org/anrgusc/stateright/0.3.0/stateright-0.3.0.jar:$HOME/.m2/repository/com/google/code/gson/gson/2.13.2/gson-2.13.2.jar"
+# Resolve the exact versioned JAR and its transitive dependencies as a consumer.
+# The repository starts empty by default. CI sets SMOKE_MAVEN_REPO to reuse cached
+# third-party downloads. Our own artifact is removed first either way, so it can
+# only come from the JAR and POM installed below.
+version=$(cat "$root/VERSION")
+repo="${SMOKE_MAVEN_REPO:-$dest/maven-repository}"
+rm -rf "$repo/org/anrgusc/stateright"
+jar="$root/java/target/stateright-$version.jar"
+mvn --batch-mode -Dmaven.repo.local="$repo" \
+    org.apache.maven.plugins:maven-install-plugin:3.1.2:install-file \
+    -Dfile="$jar" -DpomFile="$root/java/pom.xml"
+cat > pom.xml <<EOF
+<project>
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>example.org</groupId><artifactId>smoke</artifactId><version>1</version>
+  <dependencies>
+    <dependency>
+      <groupId>org.anrgusc</groupId><artifactId>stateright</artifactId><version>$version</version>
+    </dependency>
+  </dependencies>
+</project>
+EOF
+mvn --batch-mode -Dmaven.repo.local="$repo" \
+    org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath \
+    -Dmdep.outputFile="$dest/java-classpath"
+classpath=$(cat "$dest/java-classpath")
+installed="$repo/org/anrgusc/stateright/$version/stateright-$version.jar"
+[[ ":$classpath:" == *":$installed:"* ]]
+cmp "$jar" "$installed"
 javac -cp "$classpath" -d . "$root/java/Channel.java"
 java -cp ".:$classpath" Channel stateright
-kotlin="$HOME/.m2/repository/org/anrgusc/stateright-kotlin/0.3.0/stateright-kotlin-0.3.0.jar:$classpath"
+kotlin="$HOME/.m2/repository/org/anrgusc/stateright-kotlin/$version/stateright-kotlin-$version.jar:$classpath"
 kotlinc -cp "$kotlin" "$root/kotlin/Channel.kt" -include-runtime -d example-kotlin.jar
 java -cp "example-kotlin.jar:$kotlin" ChannelKt stateright-tl
 # The package is restored from the folder it was packed into, with a package cache of its own.
@@ -48,7 +76,7 @@ cat > example-csharp/example-csharp.csproj <<EOF
     <RestorePackagesPath>$dest/packages</RestorePackagesPath>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Anrgusc.Stateright" Version="0.3.0" />
+    <PackageReference Include="Anrgusc.Stateright" Version="$version" />
   </ItemGroup>
 </Project>
 EOF

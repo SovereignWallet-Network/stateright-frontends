@@ -4,7 +4,7 @@
 
 Start with [installation](install.md), then read [modeling a protocol](guide.md) and [replaying a failure](replay.md). For a worked integration, try [the mixed-version Raft upgrade](../go/examples/raft/). See also [troubleshooting](troubleshooting.md), [time and memory](../benchmarks/README.md), [validation](../tests/README.md) and the [client protocol](../PROTOCOL.md).
 
-## Follow one lab in nine languages
+## Follow one lab in nine general-purpose clients
 
 | Language | Setup and API | Tested source |
 |---|---|---|
@@ -32,6 +32,24 @@ With the executables on PATH, try `python3 python/lab.py commit both 0`. Change 
 | consensus | Why inherit an accepted value from a quorum? |
 | framing | What does the real CRC implementation reject? |
 | repair | Can retrying a write apply it twice? |
+
+## React components
+
+The [React example](../examples/react/README.md) uses the JavaScript client to check a mounted component. It finds a slow response that overwrites newer data and verifies the fix.
+
+## Rattle examples
+
+The [Rattle frontend guide](../rattle/README.md) covers the experimental native-worker adapter with the official unproved compiler or optional rattlec. The nine-language eight-lab suite above is unchanged. Rattle has its own two examples and compiler-mode comparison:
+
+- [Lossy channel](../rattle/channel.rt) and [temporal properties](../rattle/channel.py) explore delivery, weak and strong fairness, and bounds with both checkers.
+- [Mailbox](../rattle/mailbox.rt) and [replay driver](../rattle/mailbox.py) find a newest-first ordering violation and check the FIFO variant.
+- [Guard comparison](../rattle/compare_guards.py) demonstrates a transition accepted by the unproved compiler and stopped by the guarded preview.
+
+On the searchable site, select Rattle under Languages for the dedicated walkthrough.
+
+## TLA+ specifications
+
+The [TLA+ frontend](../tla/README.md) checks existing `.tla` and `.cfg` files with Stateright-TL and answers CTL* queries about them. It is a standalone command and is not part of the lab suite.
 
 ## Build the offline site
 

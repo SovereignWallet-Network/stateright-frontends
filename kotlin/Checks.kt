@@ -201,7 +201,7 @@ private fun failuresAreNotDeadEnds() {
 private fun malformedReports() {
     if (System.getProperty("os.name").startsWith("Windows")) return
     val good =
-        """{"version":"stateright/1","backend":"stateright-tl","complete":{"states":1,"edges":1,"depth":0},"results":[{"verdict":"Verified"}]}"""
+        """{"version":"stateright/2","backend":"stateright-tl","complete":{"states":1,"edges":1,"depth":0},"results":[{"verdict":"Verified"}]}"""
     val stutter = """{"start":0,"prefix":[{"slot":-1,"action":"","to":0}],"cycle":[]}"""
     val model = Model(listOf(0)) { listOf("tick" to 0) }
     val directory = Files.createTempDirectory("stateright-checks")
@@ -224,10 +224,11 @@ private fun malformedReports() {
                 "killed by a signal" to say(good) + "\nkill -9 $$",
                 "not JSON" to say("stateright"),
                 "not an object" to say("[]"),
-                "version" to change("stateright/1", "stateright/2"),
-                "missing version" to change(""""version":"stateright/1",""", ""),
+                "version" to change("stateright/2", "stateright/1"),
+                "missing version" to change(""""version":"stateright/2",""", ""),
                 "backend" to change("stateright-tl", "stateright"),
-                "unknown expansion" to say("""{"version":"stateright/1","expand":999}"""),
+                "unknown expansion" to say("""{"version":"stateright/2","expand":999,"count":1}"""),
+                "empty expansion" to say("""{"version":"stateright/2","expand":0,"count":0}"""),
                 "state count" to change(""""states":1""", """"states":77"""),
                 "depth" to change(""""depth":0""", """"depth":1"""),
                 "result count" to change("""{"verdict":"Verified"}""", ""),

@@ -35,13 +35,14 @@ The [Raft driver](../go/examples/raftfaults/README.md) and [prepare/vote driver]
 | Can transactions see inconsistent versions? | Supply known per-item versions and aborts. Check G1a, G1c, G-single, P4, G2-item and Long Fork against the promised isolation level. |
 | Can the system become permanently stuck? | Use direct recovery for AG EF healthy. To restrict starting states use A G (healed → E F healthy). |
 | Must all executions recover? | Check progress separately with LTL and justify each fairness assumption. |
+| Can the system always reach a point after which progress is inevitable? | Use CTL* with justified fairness, for example A G E F A G F decided. Neither recovery nor LTL alone distinguishes this. |
 | Can one execution keep making progress while retaining a choice? | Use CTL* with one outer path and nested alternatives, for example E (GF served ∧ G EF reset). |
 
 A bounded monitor can carry a small amount of ghost state, such as the last acknowledged version. Use the [history exporter](histories.md) when overlapping operations or dependencies require more context. Report pending operations and omitted paths. A bounded pass applies only to the selected observation contract.
 
 ## 5. Check the evidence
 
-Turn an identified target assertion into an explicit terminal hazard and verify that it is unreachable. A broken callback, invalid snapshot or failed transport must still fail the run. Replay the exact action slots and check the observation that justified the result. In a recovery violation, confirm that no path leaves the trap for a healthy state. A general CTL* violation identifies the initial state to investigate and may need several branches to explain it.
+Turn an identified target assertion into an explicit terminal hazard and verify that it is unreachable. A broken callback, invalid snapshot or failed transport must still fail the run. Replay the exact action slots and check the observation that justified the result. In a recovery violation, confirm that no path leaves the trap for a healthy state. A general CTL* violation identifies the initial state to investigate and may need several branches to explain it. Under fairness it may also include one path that refutes a universal claim.
 
 Compare Terminal and Tlc completion. State the graph, product and history bounds. Record incomplete searches separately. Audit any symmetry reduction against all predicates and step observations, including fairness. Renaming a replica that a property singles out can invalidate a reduction.
 

@@ -1,6 +1,7 @@
 /engine/target/
 /bin/
 /engine-upstream/target/
+/tla/target/
 __pycache__/
 *.egg-info/
 build/

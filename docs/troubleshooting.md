@@ -13,6 +13,10 @@
 | High memory in comparison mode | Both reports and the replay table are retained. Establish small-case agreement first, then run the desired engine alone at scale. |
 | Native link errors | Install json-c development files and zlib for the labs. Use the same target architecture and C runtime for the library and program. On macOS pass flags from `pkg-config --cflags --libs json-c`. |
 | Node cannot import crc32 | Run the protocol lab on Node 22.2 or later. The base ESM package and channel support Node 18+. |
+| `next returned a promise, use replayAsync` | The model has asynchronous transitions. Await `replayAsync` in place of `replay`. |
+| React warns about overlapping `act()` calls | Compute successors one at a time and run checks one after another. See the [React example](react.html). |
+| Rattle compiler or workspace missing | For the default unproved mode, set `RATTLE_WORKSPACE` and prepare the pinned interfaces. For `RATTLE_COMPILER=guarded`, install rattlec and verify it is on PATH. See the [Rattle guide](rattle.html). |
+| Rattle worker exits or reports a failed contract | Treat this as a model/worker error. Inspect stderr, confirm the state tuple and explicit successor rows, and use the guard comparison to understand the compiler-mode difference. |
 | Java cannot locate Gson | Install with Maven and include the Gson jar on the command line. Windows uses a semicolon between classpath entries. |
 
 When reporting a discrepancy include the smallest reproducer, the selected mode and backend, exact property, fairness classes, limits and expected verdict. Include a recording only if the labels and graph are suitable for sharing.
