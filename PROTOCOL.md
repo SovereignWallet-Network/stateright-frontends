@@ -1,6 +1,6 @@
 # Writing a client in another language
 
-Both Rust executables accept `stateright/1` and `stateright/2`. They differ only in how successor rows travel. In `stateright/1` the engine asks for one state at a time and gets a JSON row, which is the easiest way to start. In [`stateright/2`](#blocks-of-rows) it asks for up to 4,096 states at a time and gets one binary block. The C# and Swift libraries use `stateright/1`. All others in this repository use `stateright/2`, which is [much faster](benchmarks/README.md#blocks-against-single-rows).
+Both Rust executables accept `stateright/1` and `stateright/2`. They differ only in how successor rows travel. In `stateright/1` the engine asks for one state at a time and gets a JSON row, which is the easiest way to start. In [`stateright/2`](#blocks-of-rows) it asks for up to 4,096 states at a time and gets one binary block. All libraries in this repository use `stateright/2`, which is [much faster](benchmarks/README.md#blocks-against-single-rows).
 
 The next two sections describe `stateright/1`. Start one process for one model and one batch of queries. Use one UTF-8 JSON object per line on stdin and stdout. Flush each request and reply. Keep diagnostics on stderr.
 

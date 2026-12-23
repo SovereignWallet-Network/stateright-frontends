@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
 
@@ -12,7 +13,10 @@ namespace Anrgusc.Stateright;
 public sealed class Model<TState>
     where TState : notnull
 {
-    private const string Version = "stateright/1";
+    private const string Version = "stateright/2";
+
+    // A block ends early at this many bytes, so large rows do not pile up.
+    private const int BlockBytes = 1 << 20;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     private readonly TState[] _initial;
@@ -115,6 +119,20 @@ public sealed class Model<TState>
         return new Session(this, options, properties.ToArray()).Run(cancellationToken);
     }
 
+    // An action name with the step atoms that hold on it, or the state atoms alone.
+    private readonly record struct Kind(string Name, int[] Truth)
+    {
+        public bool Equals(Kind other) => Name == other.Name && Truth.AsSpan().SequenceEqual(other.Truth);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(Name);
+            foreach (var id in Truth) hash.Add(id);
+            return hash.ToHashCode();
+        }
+    }
+
     private sealed record WireHop(int Slot, string Action, int To);
 
     private sealed record WireTrace(int Start, List<WireHop> Prefix, List<WireHop> Cycle);
@@ -129,6 +147,17 @@ public sealed class Model<TState>
         private readonly List<TState> _states = new();
         private readonly Dictionary<Formula<TState>, int> _nodeIds = new(ReferenceEqualityComparer.Instance);
         private readonly List<(Formula<TState> Formula, int Left, int Right)> _nodes = new();
+
+        // Rows name an action with its truth values by number, and likewise a state.
+        private readonly Dictionary<Kind, uint> _stateKinds = new();
+        private readonly Dictionary<Kind, uint> _actionKinds = new();
+
+        // Kinds that the engine has not seen.
+        private readonly List<int[]> _newStates = new();
+        private readonly List<(JsonEncodedText Name, int[] Truth)> _newActions = new();
+        private readonly MemoryStream _body = new();
+        private readonly List<int> _truth = new();
+        private (int Row, ExceptionDispatchInfo Error)? _failure;
 
         private int Intern(TState state)
         {
@@ -152,11 +181,10 @@ public sealed class Model<TState>
             return id;
         }
 
-        private static byte[] Line(Action<Utf8JsonWriter> write)
+        private static byte[] Json(Action<Utf8JsonWriter> write)
         {
             using var buffer = new MemoryStream();
             using (var writer = new Utf8JsonWriter(buffer)) write(writer);
-            buffer.WriteByte((byte)'\n');
             return buffer.ToArray();
         }
 
@@ -183,7 +211,7 @@ public sealed class Model<TState>
                     Fair: p.Fair.Select(a => (Id: Visit(a.Taken), a.Strong)).ToArray()))
                 .ToArray();
             var initial = model._initial.Select(Intern).ToArray();
-            return Line(w =>
+            return Json(w =>
             {
                 w.WriteStartObject();
                 w.WriteString("version", Version);
@@ -228,40 +256,109 @@ public sealed class Model<TState>
             });
         }
 
-        // The whole row is computed before anything is written. A failing callback sends nothing.
-        private byte[] Expand(TState source)
+        // Appends the row of one state to the current block.
+        private void Expand(TState source, BinaryWriter body)
         {
-            var labels = new List<int>();
+            _truth.Clear();
             for (var id = 0; id < _nodes.Count; id++)
-                if (_nodes[id].Formula.StateTest is { } test && test(source)) labels.Add(id);
-            var actions = new List<(string Name, int To, List<int> Truth)>();
-            foreach (var t in model.Row(source))
+                if (_nodes[id].Formula.StateTest is { } test && test(source)) _truth.Add(id);
+            var state = new Kind("", _truth.ToArray());
+            if (!_stateKinds.TryGetValue(state, out var kind))
             {
-                var truth = new List<int>();
-                for (var id = 0; id < _nodes.Count; id++)
-                    if (_nodes[id].Formula.StepTest is { } test && test(source, t.Action, t.To)) truth.Add(id);
-                actions.Add((t.Action, Intern(t.To), truth));
+                _stateKinds.Add(state, kind = (uint)_stateKinds.Count);
+                _newStates.Add(state.Truth);
             }
-            return Line(w =>
+            var row = model.Row(source);
+            body.Write(kind);
+            body.Write((uint)row.Count);
+            foreach (var t in row)
+            {
+                _truth.Clear();
+                for (var id = 0; id < _nodes.Count; id++)
+                    if (_nodes[id].Formula.StepTest is { } test && test(source, t.Action, t.To)) _truth.Add(id);
+                var action = new Kind(t.Action, _truth.ToArray());
+                if (!_actionKinds.TryGetValue(action, out kind))
+                {
+                    // Encoding rejects a name that is not valid Unicode, which is a failure of this row.
+                    var name = JsonEncodedText.Encode(t.Action);
+                    _actionKinds.Add(action, kind = (uint)_actionKinds.Count);
+                    _newActions.Add((name, action.Truth));
+                }
+                body.Write(kind);
+                body.Write((uint)Intern(t.To));
+            }
+        }
+
+        private byte[] Definitions()
+        {
+            if (_newStates.Count + _newActions.Count == 0) return [];
+            static void Truth(Utf8JsonWriter w, int[] truth)
+            {
+                w.WriteStartArray();
+                foreach (var id in truth) w.WriteNumberValue(id);
+                w.WriteEndArray();
+            }
+            var json = Json(w =>
             {
                 w.WriteStartObject();
-                w.WriteStartArray("truth");
-                foreach (var id in labels) w.WriteNumberValue(id);
+                w.WriteStartArray("states");
+                foreach (var truth in _newStates) Truth(w, truth);
                 w.WriteEndArray();
                 w.WriteStartArray("actions");
-                foreach (var (name, to, truth) in actions)
+                foreach (var (name, truth) in _newActions)
                 {
                     w.WriteStartObject();
                     w.WriteString("name", name);
-                    w.WriteNumber("to", to);
-                    w.WriteStartArray("truth");
-                    foreach (var id in truth) w.WriteNumberValue(id);
-                    w.WriteEndArray();
+                    w.WritePropertyName("truth");
+                    Truth(w, truth);
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();
                 w.WriteEndObject();
             });
+            _newStates.Clear();
+            _newActions.Clear();
+            return json;
+        }
+
+        // Rows of `from` and of the known states after it, at most `count`.
+        private byte[] Rows(int from, int count, CancellationToken cancellationToken)
+        {
+            _body.SetLength(0);
+            // BinaryWriter is little-endian on every platform and writes integers without buffering.
+            using var body = new BinaryWriter(_body, Encoding.UTF8, leaveOpen: true);
+            var n = 0;
+            for (; n < count && from + n < _states.Count && _body.Length < BlockBytes; n++)
+            {
+                // Nothing is written during a block, so a killed checker would go unnoticed.
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_failure is { } failed && from + n == failed.Row)
+                {
+                    if (n != 0) break;
+                    failed.Error.Throw();
+                }
+                var end = _body.Length;
+                try
+                {
+                    Expand(_states[from + n], body);
+                }
+                catch (Exception e) when (n != 0 && !cancellationToken.IsCancellationRequested)
+                {
+                    // Only propagate this failure if the search reaches its row.
+                    _failure = (from + n, ExceptionDispatchInfo.Capture(e));
+                    _body.SetLength(end);
+                    break;
+                }
+            }
+            var kinds = Definitions();
+            var block = new MemoryStream(12 + kinds.Length + (int)_body.Length);
+            using var writer = new BinaryWriter(block);
+            writer.Write((uint)n);
+            writer.Write((uint)kinds.Length);
+            writer.Write((uint)(_body.Length / 4));
+            writer.Write(kinds);
+            _body.WriteTo(block);
+            return block.ToArray();
         }
 
         public Report<TState> Run(CancellationToken cancellationToken)
@@ -289,7 +386,7 @@ public sealed class Model<TState>
             {
                 try
                 {
-                    return Decode(Converse(process, request));
+                    return Decode(Converse(process, request, cancellationToken));
                 }
                 catch (CheckerException e) when (cancellationToken.IsCancellationRequested)
                 {
@@ -315,18 +412,18 @@ public sealed class Model<TState>
             }
         }
 
-        private WireReport Converse(Process process, byte[] request)
+        private WireReport Converse(Process process, byte[] request, CancellationToken cancellationToken)
         {
             // Raw byte streams keep the wire strictly UTF-8 without a byte order mark.
             var input = process.StandardInput.BaseStream;
             using var output = new StreamReader(process.StandardOutput.BaseStream, StrictUtf8);
-            var reply = request;
+            byte[] reply = [.. request, (byte)'\n'];
             while (true)
             {
-                // Only the transport and the checker's own data are guarded. Expand runs callbacks
+                // Only the transport and the checker's own data are guarded. Rows runs callbacks
                 // outside the guard, so their exceptions reach the caller unchanged.
                 WireReport? report;
-                int expand;
+                int expand = 0, count = 0;
                 try
                 {
                     input.Write(reply);
@@ -336,8 +433,16 @@ public sealed class Model<TState>
                     var root = message.RootElement;
                     if (root.GetProperty("version").GetString() != Version)
                         throw new CheckerException("protocol mismatch");
-                    report = root.TryGetProperty("expand", out var id) ? null : Parse(root);
-                    expand = report is null ? id.GetInt32() : 0;
+                    if (root.TryGetProperty("expand", out var id))
+                    {
+                        report = null;
+                        expand = id.GetInt32();
+                        count = root.GetProperty("count").GetInt32();
+                    }
+                    else
+                    {
+                        report = Parse(root);
+                    }
                 }
                 catch (Exception e) when (e is IOException or DecoderFallbackException)
                 {
@@ -350,9 +455,9 @@ public sealed class Model<TState>
                 }
                 if (report is null)
                 {
-                    if (expand < 0 || expand >= _states.Count)
-                        throw new CheckerException("checker requested an unknown state");
-                    reply = Expand(_states[expand]);
+                    if (expand < 0 || expand >= _states.Count || count < 1)
+                        throw new CheckerException($"invalid request for {count} states from {expand}");
+                    reply = Rows(expand, count, cancellationToken);
                     continue;
                 }
                 process.StandardInput.Close();
@@ -429,10 +534,16 @@ public sealed class Model<TState>
                     IReadOnlyList<Hop<TState>> Hops(List<WireHop> path) =>
                         path.Select(h => new Hop<TState>(h.Slot, h.Action, State(h.To))).ToArray();
                     trace = new Trace<TState>(State(t.Start), Hops(t.Prefix), Hops(t.Cycle));
-                    // Only an LTL violation repeats. A CTL* violation names a failing initial state.
-                    if ((trace.Cycle.Count != 0) != (property.Kind == "ltl")
-                        || (property.Kind == "ctlstar" && trace.Prefix.Count != 0))
-                        throw new CheckerException("invalid trace shape");
+                    // An LTL violation repeats. A CTL* violation names a failing initial state, and under
+                    // fairness it may add a fair path that repeats.
+                    var repeats = trace.Cycle.Count != 0;
+                    var valid = property.Kind switch
+                    {
+                        "ltl" => repeats,
+                        "ctlstar" => repeats ? property.Fair.Count != 0 : trace.Prefix.Count == 0,
+                        _ => !repeats,
+                    };
+                    if (!valid) throw new CheckerException("invalid trace shape");
                     if (model.ReplayError(trace, options.Mode) is { } why)
                         throw new CheckerException($"trace for {property.Name} does not replay: {why}");
                 }

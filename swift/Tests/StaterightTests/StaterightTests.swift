@@ -135,6 +135,16 @@ final class StaterightTests: XCTestCase {
             }
         }
         let wait = Formula<Int>.step("wait") { _, action, _ in action == "wait" }
+        let ack = Formula<Int>.step("ack") { _, action, _ in action == "ack" }
+        let certain = done.eventually().forAll()
+        let fair = try model.check([
+            .ctlStar("unfair", certain), .ctlStar("fair", certain, .weak(ack)),
+            .ctlStar("irrelevant", certain, .weak(wait)),
+        ]).results
+        XCTAssertEqual(fair.map(\.verdict), [.violated, .verified, .violated], "fairness restricts the quantifier")
+        XCTAssertEqual(fair[0].trace, Trace(start: 0, prefix: [], cycle: []), "no path without fairness")
+        XCTAssertEqual(fair[2].trace?.cycle.isEmpty, false, "a fair path refutes the claim")
+        assertModelError(try model.check([.ctlStar("state atom", certain, .weak(done))]))
         assertModelError(try model.check([.ctlStar("unbound", recovery && done.eventually())]))
         assertModelError(try model.check([.ctlStar("step", wait.next().exists())]))
         assertModelError(try model.check([.ltl("quantified", recovery)]))
@@ -188,10 +198,72 @@ final class StaterightTests: XCTestCase {
             "a checker other than the selected backend")
     }
 
+    /// A block may reach past the state where the search stops. A failure there counts only if the
+    /// search gets to its row, and the callback is not asked twice.
+    func testFailuresWaitForTheirRow() throws {
+        let saved = ProcessInfo.processInfo.environment["SR_BATCH"]
+        defer {
+            if let saved { setenv("SR_BATCH", saved, 1) } else { unsetenv("SR_BATCH") }
+        }
+        let ok = Property<Int>.invariant("ok") { _ in true }
+        let endless = Model(initial: [0]) { state in
+            if state == 6 { throw Broken() }
+            return [("go \(state)", state + 1), ("stay", state)]
+        }
+        // This one fails after a part of the row has been encoded.
+        let halfway = Model(initial: [0]) { state in state < 8 ? [("go \(state)", state + 1), ("stay", state)] : [] }
+        let late = Formula<Int>.step("late") { state, action, _ in
+            if state == 6, action == "stay" { throw Broken() }
+            return true
+        }
+        let cases = [(endless, [ok]), (halfway, [ok, .ltl("late", late.eventually())])]
+        for size in ["1", "2", "3", "4096"] {
+            setenv("SR_BATCH", size, 1)
+            for backend in [Backend.tl, .upstream] {
+                for (model, properties) in cases {
+                    for limits in [Limits(states: 5), Limits(edges: 11), Limits(depth: 5)] {
+                        let report = try model.check(properties, options: Options(backend: backend, limits: limits))
+                        XCTAssertEqual(report.results[0].verdict, .inconclusive, "blocks of \(size)")
+                    }
+                    XCTAssertThrowsError(try model.check(properties, options: Options(backend: backend))) {
+                        XCTAssertTrue($0 is Broken, "blocks of \(size): \($0)")
+                    }
+                }
+
+                var attempts = 0
+                let flaky = Model(initial: [0]) { state in
+                    if state == 2 {
+                        attempts += 1
+                        if attempts == 1 { throw Broken() }
+                    }
+                    return state < 4 ? [("step", state + 1)] : []
+                }
+                XCTAssertThrowsError(try flaky.check([ok], options: Options(backend: backend))) {
+                    XCTAssertTrue($0 is Broken, "blocks of \(size): \($0)")
+                }
+                XCTAssertEqual(attempts, 1, "a failed callback is not retried")
+                let again = try flaky.check([ok], options: Options(backend: backend))
+                XCTAssertEqual(again.results[0].verdict, .verified, "a failure does not outlive its check")
+            }
+        }
+    }
+
+    /// Each row exceeds the size of a block, so every block ends after one row.
+    func testWideRows() throws {
+        let width = 140_000
+        let model = Model(initial: [0]) { state in
+            state < 3 ? (0..<width).map { _ in ("go", state + 1) } : []
+        }
+        for backend in [Backend.tl, .upstream] {
+            let report = try model.check([.invariant("ok") { _ in true }], options: Options(backend: backend))
+            XCTAssertEqual(report.complete, Stats(states: 4, edges: 3 * width + 1, depth: 3), "\(backend)")
+        }
+    }
+
     /// A scripted peer answers one request with one line. Every fault must surface as a CheckerError.
     func testMalformedReports() throws {
         let good =
-            #"{"version":"stateright/1","backend":"stateright-tl","complete":{"states":1,"edges":1,"depth":0},"results":[{"verdict":"Verified"}]}"#
+            #"{"version":"stateright/2","backend":"stateright-tl","complete":{"states":1,"edges":1,"depth":0},"results":[{"verdict":"Verified"}]}"#
         let stutter = #"{"start":0,"prefix":[{"slot":-1,"action":"","to":0}],"cycle":[]}"#
         let files = FileManager.default
         let directory = files.temporaryDirectory.appendingPathComponent("stateright-\(UUID().uuidString)")
@@ -199,28 +271,38 @@ final class StaterightTests: XCTestCase {
         defer { try? files.removeItem(at: directory) }
         let model = Model(initial: [0]) { _ in [("tick", 0)] }
 
-        func run(_ script: String) throws -> Report<Int> {
+        let ok = Property<Int>.invariant("ok") { _ in true }
+        func run(_ script: String, _ property: Property<Int>? = nil) throws -> Report<Int> {
             let peer = directory.appendingPathComponent("peer.sh")
             try Data("#!/bin/sh\nIFS= read -r request\n\(script)\n".utf8).write(to: peer)
             try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: peer.path)
-            return try model.check([.invariant("ok") { _ in true }], options: Options(engine: peer.path))
+            return try model.check([property ?? ok], options: Options(engine: peer.path))
         }
         func say(_ reply: String) -> String { "printf '%s\\n' '\(reply)'" }
+        // A client that answers the request instead of refusing it goes on to accept the report. The peer
+        // stays until the answer arrives, so that writing it cannot fail.
+        func ask(_ request: String) -> String {
+            say(#"{"version":"stateright/2",\#(request)}"#) + "\n" + say(good) + "\nhead -c 1 >/dev/null"
+        }
         func change(_ old: String, _ new: String) -> String { say(good.replacingOccurrences(of: old, with: new)) }
         func result(_ answer: String) -> String { change(#"{"verdict":"Verified"}"#, answer) }
 
         XCTAssertEqual(try run(say(good)).results[0].verdict, .verified, "the unmodified peer is accepted")
+        XCTAssertEqual(try run(ask(#""expand":0,"count":1"#)).results[0].verdict, .verified, "so is one that asks for a row")
         let faults: [(String, String)] = [
             ("early exit", "exit 3"),
             ("late exit", say(good) + "\nexit 5"),
             ("killed by a signal", say(good) + "\nkill -9 $$"),
             ("not JSON", say("stateright")),
             ("not an object", say("[]")),
-            ("version", change("stateright/1", "stateright/2")),
-            ("missing version", change(#""version":"stateright/1","#, "")),
+            ("version", change("stateright/2", "stateright/1")),
+            ("missing version", change(#""version":"stateright/2","#, "")),
             ("backend", change("stateright-tl", "stateright")),
-            ("unknown expansion", say(#"{"version":"stateright/1","expand":999}"#)),
-            ("fractional expansion", say(#"{"version":"stateright/1","expand":0.5}"#)),
+            ("unknown expansion", ask(#""expand":999,"count":1"#)),
+            ("negative expansion", ask(#""expand":-1,"count":1"#)),
+            ("fractional expansion", ask(#""expand":0.5,"count":1"#)),
+            ("empty expansion", ask(#""expand":0,"count":0"#)),
+            ("expansion without a count", ask(#""expand":0"#)),
             ("state count", change(#""states":1"#, #""states":77"#)),
             ("typed statistics", change(#""edges":1"#, #""edges":"1""#)),
             ("depth", change(#""depth":0"#, #""depth":1"#)),
@@ -247,5 +329,20 @@ final class StaterightTests: XCTestCase {
             ),
         ]
         for (name, script) in faults { assertCheckerError(try run(script), name) }
+
+        // Only a CTL* violation under fairness may come with a path, and that path must repeat.
+        let never = Formula<Int>.atom("never") { _ in false }.eventually().forAll()
+        let plain = Property.ctlStar("plain", never)
+        let fair = Property.ctlStar("fair", never, .weak(.step("tick") { _, _, _ in true }))
+        let tick = #"{"slot":0,"action":"tick","to":0}"#
+        func violated(_ prefix: String, _ cycle: String) -> String {
+            result(#"{"verdict":"Violated","trace":{"start":0,"prefix":[\#(prefix)],"cycle":[\#(cycle)]}}"#)
+        }
+        for property in [plain, fair] {
+            XCTAssertEqual(try run(violated("", ""), property).results[0].verdict, .violated, "a failing initial state")
+            assertCheckerError(try run(violated(tick, ""), property), "CTL* path that ends")
+        }
+        assertCheckerError(try run(violated("", tick), plain), "CTL* path without fairness")
+        XCTAssertEqual(try run(violated(tick, tick), fair).results[0].trace?.cycle.count, 1, "a fair path")
     }
 }

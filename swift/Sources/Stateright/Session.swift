@@ -1,6 +1,9 @@
 import Foundation
 
-private let version = "stateright/1"
+private let version = "stateright/2"
+
+// A block ends early at this many bytes, so large rows do not pile up.
+private let blockBytes = 1 << 20
 
 private struct WireNode: Encodable {
     let op: String
@@ -29,15 +32,16 @@ private struct WireRequest: Encodable {
     let queries: [WireQuery]
 }
 
-private struct WireAction: Encodable {
+/// An action name with the step atoms that hold on it.
+private struct ActionKind: Hashable, Encodable {
     let name: String
-    let to: Int
     let truth: [Int]
 }
 
-private struct WireRow: Encodable {
-    let truth: [Int]
-    let actions: [WireAction]
+/// Kinds that the engine has not seen. They take the next free numbers in each list.
+private struct WireDefinitions: Encodable {
+    var states: [[Int]] = []
+    var actions: [ActionKind] = []
 }
 
 private struct WireHop: Decodable {
@@ -64,16 +68,27 @@ private struct WireStats: Decodable {
     let depth: Int
 }
 
-// Either a request to expand one state or the final report.
+// Either a request for the rows of consecutive states or the final report.
 private struct WireMessage: Decodable {
     let version: String
     let expand: Int?
+    let count: Int?
     let backend: String?
     let complete: WireStats?
     let results: [WireResult]?
 }
 
-/// One checker process with line-delimited JSON on its standard input and output.
+private func json<Message: Encodable>(_ message: Message) throws -> [UInt8] {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.withoutEscapingSlashes]
+    return [UInt8](try encoder.encode(message))
+}
+
+private func append(_ word: Int, to block: inout [UInt8]) {
+    withUnsafeBytes(of: UInt32(word).littleEndian) { block.append(contentsOf: $0) }
+}
+
+/// One checker process. It writes lines of JSON. After the first line it reads binary blocks.
 private final class Engine {
     private let process = Process()
     private let input: FileHandle
@@ -122,11 +137,7 @@ private final class Engine {
         throw CheckerError("\(engine) not found on PATH")
     }
 
-    func send<Message: Encodable>(_ message: Message) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-        var bytes = [UInt8](try encoder.encode(message))
-        bytes.append(0x0A)
+    func send(_ bytes: [UInt8]) throws {
         var offset = 0
         while offset < bytes.count {
             let written = bytes.withUnsafeBytes { write(input.fileDescriptor, $0.baseAddress! + offset, $0.count - offset) }
@@ -196,6 +207,12 @@ final class Session<State> {
     private var formulas: [Formula<State>] = []
     private var nodes: [WireNode] = []
     private var nodeIDs: [ObjectIdentifier: Int] = [:]
+    // Rows name an action with its truth values by number, and likewise a state.
+    private var stateKinds: [[Int]: Int] = [:]
+    private var actionKinds: [ActionKind: Int] = [:]
+    private var added = WireDefinitions()
+    private var body: [UInt8] = []
+    private var failure: (row: Int, error: Error)?
 
     init(model: Model<State>, options: Options, properties: [Property<State>]) {
         self.model = model
@@ -254,37 +271,91 @@ final class Session<State> {
             queries: queries)
     }
 
-    // The whole row is computed before anything is sent. A failing callback sends nothing.
-    private func expand(_ source: State) throws -> WireRow {
+    private func number(state truth: [Int]) -> Int {
+        if let known = stateKinds[truth] { return known }
+        let kind = stateKinds.count
+        stateKinds[truth] = kind
+        added.states.append(truth)
+        return kind
+    }
+
+    private func number(action: ActionKind) -> Int {
+        if let known = actionKinds[action] { return known }
+        let kind = actionKinds.count
+        actionKinds[action] = kind
+        added.actions.append(action)
+        return kind
+    }
+
+    // Appends the row of one state to the current block.
+    private func expand(_ source: State) throws {
         var labels: [Int] = []
         for (id, formula) in formulas.enumerated() {
             if let test = formula.stateTest, try test(source) { labels.append(id) }
         }
-        var actions: [WireAction] = []
-        for (action, target) in try model.row(source) {
+        let row = try model.row(source)
+        append(number(state: labels), to: &body)
+        append(row.count, to: &body)
+        for (action, target) in row {
             var truth: [Int] = []
             for (id, formula) in formulas.enumerated() {
                 if let test = formula.stepTest, try test(source, action, target) { truth.append(id) }
             }
-            actions.append(WireAction(name: action, to: try intern(target), truth: truth))
+            append(number(action: ActionKind(name: action, truth: truth)), to: &body)
+            append(try intern(target), to: &body)
         }
-        return WireRow(truth: labels, actions: actions)
+    }
+
+    /// Rows of `first` and of the known states after it, at most `count`.
+    private func rows(from first: Int, count: Int) throws -> [UInt8] {
+        body.removeAll(keepingCapacity: true)
+        var sent = 0
+        while sent < count, first + sent < states.count, body.count < blockBytes {
+            let row = first + sent
+            if let failure, failure.row == row {
+                if sent == 0 { throw failure.error }
+                break
+            }
+            let end = body.count
+            do {
+                try expand(states[row])
+            } catch {
+                if sent == 0 { throw error }
+                // Only propagate this failure if the search reaches its row.
+                failure = (row, error)
+                body.removeSubrange(end...)
+                break
+            }
+            sent += 1
+        }
+        let kinds = added.states.isEmpty && added.actions.isEmpty ? [] : try json(added)
+        added = WireDefinitions()
+        var block: [UInt8] = []
+        block.reserveCapacity(12 + kinds.count + body.count)
+        append(sent, to: &block)
+        append(kinds.count, to: &block)
+        append(body.count / 4, to: &block)
+        block += kinds
+        block += body
+        return block
     }
 
     func run() throws -> Report<State> {
-        let first = try request()
+        let first = try json(request()) + [0x0A]
         let engine = try Engine(options.engine ?? options.backend.executable)
         defer { engine.stop() }
         try engine.send(first)
         while true {
             let message = try engine.receive()
             guard message.version == version else { throw CheckerError("protocol mismatch") }
-            guard let id = message.expand else {
+            guard let first = message.expand else {
                 try engine.finish()
                 return try decode(message)
             }
-            guard states.indices.contains(id) else { throw CheckerError("checker requested an unknown state") }
-            try engine.send(try expand(states[id]))
+            guard let count = message.count, count > 0, states.indices.contains(first) else {
+                throw CheckerError("invalid request for \(message.count ?? 0) states from \(first)")
+            }
+            try engine.send(try rows(from: first, count: count))
         }
     }
 
@@ -313,10 +384,16 @@ final class Session<State> {
                     try path.map { Hop(slot: $0.slot, action: $0.action, to: try self.state($0.to)) }
                 }
                 let decoded = Trace(start: try state(path.start), prefix: try hops(path.prefix), cycle: try hops(path.cycle))
-                // Only an LTL violation repeats. A CTL* violation names a failing initial state.
-                guard decoded.cycle.isEmpty != (property.kind == .ltl),
-                    property.kind != .ctlstar || decoded.prefix.isEmpty
-                else { throw CheckerError("invalid trace shape") }
+                // An LTL violation repeats. A CTL* violation names a failing initial state, and under
+                // fairness it may add a fair path that repeats.
+                let repeats = !decoded.cycle.isEmpty
+                let valid: Bool
+                switch property.kind {
+                case .ltl: valid = repeats
+                case .ctlstar: valid = repeats ? !property.fair.isEmpty : decoded.prefix.isEmpty
+                case .invariant, .reach, .recover: valid = !repeats
+                }
+                guard valid else { throw CheckerError("invalid trace shape") }
                 if let failure = try model.replayFailure(decoded, mode: options.mode) {
                     throw CheckerError("trace for \(property.name) does not replay: \(failure)")
                 }

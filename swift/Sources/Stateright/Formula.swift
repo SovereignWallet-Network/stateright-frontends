@@ -121,9 +121,10 @@ public struct Property<State> {
         Property(name: name, kind: .ltl, formula: formula, fair: fair)
     }
 
-    /// Check a CTL* state formula at every initial state.
-    public static func ctlStar(_ name: String, _ formula: Formula<State>) -> Property {
-        Property(name: name, kind: .ctlstar, formula: formula, fair: [])
+    /// Check a CTL* state formula at every initial state. Every path quantifier ranges over the paths
+    /// that satisfy all the fairness assumptions.
+    public static func ctlStar(_ name: String, _ formula: Formula<State>, _ fair: Fairness<State>...) -> Property {
+        Property(name: name, kind: .ctlstar, formula: formula, fair: fair)
     }
 
     // Constructors do not throw, so that a batch reads as one array literal. `check` reports misuse.

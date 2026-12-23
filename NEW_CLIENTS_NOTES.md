@@ -6,8 +6,8 @@ Working notes for the branch `add-swift-kotlin-csharp`. They record what the bra
 
 | Client | Location | Approach |
 |---|---|---|
-| C# | `csharp/` | Implements `stateright/1` with `System.Diagnostics.Process` and `System.Text.Json`. No NuGet dependencies. |
-| Swift | `swift/` | SwiftPM package. Implements `stateright/1` with Foundation only. macOS and Linux. |
+| C# | `csharp/` | Implements `stateright/2` with `System.Diagnostics.Process` and `System.Text.Json`. No NuGet dependencies. |
+| Swift | `swift/` | SwiftPM package. Implements `stateright/2` with Foundation only. macOS and Linux. |
 | Kotlin | `kotlin/` | Kotlin/JVM layer over `java/`. No second protocol implementation. |
 
 Each has a library, the channel example of `tests/README.md`, unit tests, a README and a lab driver. The work came in two parts.
@@ -155,10 +155,34 @@ Seven files conflicted. Most conflicts were language counts and tables, which no
 
 - The C# and Kotlin packages, the Kotlin POM's Java dependency and `tests/install.sh` moved from 0.3.0 to 0.5.0, like the other libraries.
 - The Kotlin client runs over the Java client, so it now speaks `stateright/2` with no change to the library. The scripted peer of its checks answered with `stateright/1` and was updated. It also sends an empty expansion now, which makes 108 checks.
-- The scripted peer of `tests/conformance.py` always answered with `stateright/2`. The C# and Swift clients would then have refused every fault for its version alone. The peer now answers with the version it was asked in. All 90 faults are refused.
-- `PROTOCOL.md`, `README.md` and `CHANGELOG.md` name what the new clients do not have yet.
+- The scripted peer of `tests/conformance.py` always answered with `stateright/2`. The C# and Swift clients, which still used `stateright/1`, would then have refused every fault for its version alone. The merge made the peer answer with the version it was asked in. The next section removes that change again.
+- `PROTOCOL.md`, `README.md` and `CHANGELOG.md` named what the new clients did not have yet. The next section removes these statements.
 
 These ran on the Mac after the merge and passed: `tests/conformance.py`, `tests/ctlstar.py`, `tests/test_histories.py`, `tests/faults.py`, `tests/labs.py --graphs 512`, `tests/oracle.py --count 10000`, the unit checks of all nine languages, `examples/prepare-vote/test.sh`, and the C# and Swift parts of `tests/install.sh`. `docs/build.py` built 101 pages with a stand-in for the Markdown package. The Maven, package, benchmark, sanitizer, lint, TLC, React, Rattle and TLA+ steps were not run on the merge.
+
+## Blocks and CTL* fairness
+
+This closes the gap that the merge left between the three new clients and the six original ones.
+
+- **Blocks.** The C# and Swift clients implement `stateright/2`. As in the other clients, a block ends early at 1 MiB, and a callback failure after its first row is kept until the engine asks for that row. The callback is not asked again.
+- **CTL* fairness.** `CtlStar` and `ctlStar` accept fairness assumptions in all three clients. A CTL* violation may carry a path only if the query has assumptions, and that path must repeat.
+- **C# cancellation.** Nothing is written while a block is computed, so the client looks at the token before each row.
+- **C# action names.** A name with an unpaired surrogate has no UTF-8 form. It fails in its own row and not when the block is encoded, so it follows the rule for callback failures.
+- **Java client.** It kept only unchecked exceptions for later. Kotlin callbacks can throw checked ones, for example `IOException`, and such a failure beyond a limit aborted the check. The Java client now keeps every failure. This is the only change to one of the six original clients on this branch.
+- **`tests/conformance.py`.** The scripted peer is upstream's again, because all nine clients use `stateright/2`.
+
+The unit checks now cover failures beyond a limit and one-time failures. C# and Swift run them with `SR_BATCH` at 1, 2, 3 and 4096 and also check rows larger than a block. The scripted peers send a valid report after each invalid request, so a client that answers the request is caught. C# has 206 checks, Kotlin 154 and Swift 9 test cases. Eleven defects were put into copies of the C# and Swift clients one at a time, for example retrying a failed callback or keeping half a row. The checks caught each of them.
+
+A tree of 1,000,001 states with one invariant, on the Mac with Stateright-TL. Before is one run, after is the median of three.
+
+| Client | Single rows | Blocks | Client peak, single rows | Client peak, blocks |
+|---|---:|---:|---:|---:|
+| C# | 7.9 s | 0.5 s | 299 MiB | 304 MiB |
+| Swift | 18.5 s | 1.8 s | 261 MiB | 304 MiB |
+
+The channel example gains less, because replaying its long traces takes most of the time. At 100,001 states C# went from about 5 s to 4 s and Swift from about 17 s to 11 s.
+
+The same checks as after the merge ran again on the Mac and passed. The same steps were not run.
 
 ## What was not run
 
@@ -170,13 +194,12 @@ These ran on the Mac after the merge and passed: `tests/conformance.py`, `tests/
 
 ## Remaining
 
-1. **Parity with the merged upstream.** The C# and Swift clients still use `stateright/1`. The engines accept it, but the block protocol is much faster and every other library uses it. It includes the rule that a callback failure inside a block is kept until the engine asks for that row. None of the three new clients accepts fairness in a CTL* query. The Java client does, so Kotlin only needs to pass it on.
-2. **Target framework.** The C# projects target the framework bundled with the SDK that builds them. With the CI change, `tools/packages.sh` builds the package with the .NET 8 SDK, so it targets `net8.0`. `tests/install.sh` runs outside the checkout, where `global.json` does not apply, so it packs and consumes with the newest SDK on the runner. An explicit `net8.0` in the projects would remove this dependence on the building SDK, at the cost of restoring a targeting pack on newer SDKs.
-3. **Links in the guide pages.** `docs/build.py` rewrites relative links in a language README to `ANRGUSC/stateright-frontends` on `main`. For these three guides the targets exist there only once the branch is merged upstream.
-4. **Timeouts and cancellation.** C# accepts a `CancellationToken`. Swift and Kotlin have neither, as Java has neither. `SR_TIMEOUT_MS` works for all.
-5. **Kotlin failure types.** The layer inherits the Java client's failures: `IOException` for most, and `IndexOutOfBoundsException`, `IllegalArgumentException` or a Gson exception for some malformed reports.
-6. **Windows.** The C# library uses no Unix-only API. Its scripted-peer checks skip on Windows. Swift supports macOS and Linux only.
-7. **Benchmark reference files.** `benchmarks/linux.csv` and `benchmarks/results/` have no rows for the three clients. `benchmarks/README.md` now says so.
+1. **Target framework.** The C# projects target the framework bundled with the SDK that builds them. With the CI change, `tools/packages.sh` builds the package with the .NET 8 SDK, so it targets `net8.0`. `tests/install.sh` runs outside the checkout, where `global.json` does not apply, so it packs and consumes with the newest SDK on the runner. An explicit `net8.0` in the projects would remove this dependence on the building SDK, at the cost of restoring a targeting pack on newer SDKs.
+2. **Links in the guide pages.** `docs/build.py` rewrites relative links in a language README to `ANRGUSC/stateright-frontends` on `main`. For these three guides the targets exist there only once the branch is merged upstream.
+3. **Timeouts and cancellation.** C# accepts a `CancellationToken`. Swift and Kotlin have neither, as Java has neither. `SR_TIMEOUT_MS` works for all.
+4. **Kotlin failure types.** The layer inherits the Java client's failures: `IOException` for most, and `IndexOutOfBoundsException`, `IllegalArgumentException` or a Gson exception for some malformed reports.
+5. **Windows.** The C# library uses no Unix-only API. Its scripted-peer checks skip on Windows. Swift supports macOS and Linux only.
+6. **Benchmark reference files.** `benchmarks/linux.csv` and `benchmarks/results/` have no rows for the three clients. `benchmarks/README.md` now says so.
 
 `RELEASE.md` was left unchanged. It holds the notes of release 0.3.0, which had six clients.
 

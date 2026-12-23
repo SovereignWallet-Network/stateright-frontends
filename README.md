@@ -92,7 +92,7 @@ To exercise contracts during exploration, install [rattlec](https://github.com/A
 
 ## Faults, histories and branching time
 
-All nine general-purpose clients (and the Python client used by the Rattle adapter) can ask whether one execution visits two checkpoints infinitely often while a route to recovery remains open at every step. In CTL* this is `E (GF a ∧ GF b ∧ G EF recovered)`. The two progress requirements share a path. Each recovery check can choose its own future. Except in C#, Swift and Kotlin, fairness assumptions can be added, which restricts every quantifier to fair paths. For example, `AG EF A GF decided` asks whether the system can always reach a point after which progress is inevitable. Use the TL backend and build matching engines from this revision.
+All nine general-purpose clients (and the Python client used by the Rattle adapter) can ask whether one execution visits two checkpoints infinitely often while a route to recovery remains open at every step. In CTL* this is `E (GF a ∧ GF b ∧ G EF recovered)`. The two progress requirements share a path. Each recovery check can choose its own future. Fairness assumptions can be added, which restricts every quantifier to fair paths. For example, `AG EF A GF decided` asks whether the system can always reach a point after which progress is inevitable. Use the TL backend and build matching engines from this revision.
 
 - [Choose a contract, faults and observations](docs/discovery.md) and [inject bounded failures](docs/faults.md).
 - [Run competing Raft elections and reads](go/examples/raftfaults/README.md) or [crash and retry prepare/vote](examples/prepare-vote/README.md).

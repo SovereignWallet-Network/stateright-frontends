@@ -112,7 +112,7 @@ import json, os, sys
 q=json.loads(input())
 mode=os.environ["FAULT"]
 if mode=='exit': sys.exit(3)
-msg=dict(version=q["version"],backend="stateright-tl",
+msg=dict(version="stateright/2",backend="stateright-tl",
          complete=dict(states=1,edges=1,depth=0),
          results=[dict(verdict="Inconclusive",reason="stub") for x in q["queries"]])
 if mode=="version":msg["version"]="unknown"

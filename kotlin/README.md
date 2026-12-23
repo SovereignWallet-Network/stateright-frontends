@@ -67,4 +67,8 @@ val result =
     }
 ```
 
-The results are `Verified`, `Violated` and `Verified`. Use only state atoms and omit fairness for CTL*. A violation identifies a failing initial state in `trace.start` with an empty prefix and cycle. Use `alwaysReachable` for a direct AG EF check on both engines. General `ctlStar` queries return `Inconclusive` on the upstream and comparison backends.
+The results are `Verified`, `Violated` and `Verified`. Use only state atoms in the formula. A violation identifies a failing initial state in `trace.start` with an empty prefix and cycle.
+
+Pass `weak(step)` or `strong(step)` after the formula to restrict every path quantifier to fair paths. A violated universal claim may then include a path with a repeating cycle. Fairness on CTL* needs an engine from this source revision. v0.5.0 rejects it.
+
+Use `alwaysReachable` for a direct AG EF check on both engines. General `ctlStar` queries return `Inconclusive` on the upstream and comparison backends.

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Add [C#](csharp/README.md), [Swift](swift/README.md) and [Kotlin](kotlin/README.md) clients with the eight labs. The Kotlin client is a layer over the Java client. The C# and Swift clients use `stateright/1` and none of the three accepts fairness in CTL* queries yet.
+- Add [C#](csharp/README.md), [Swift](swift/README.md) and [Kotlin](kotlin/README.md) clients with the eight labs. The Kotlin client is a layer over the Java client. For it, the Java client now also keeps a checked exception from a callback until the engine asks for the row that failed.
 - Send successor rows in binary blocks with the new [`stateright/2`](PROTOCOL.md#blocks-of-rows) protocol in all six libraries. A million-state model takes 1 to 3 seconds instead of 29 to 56, with about half the memory. [Denser models gain about 5 to 9 times](benchmarks/README.md#blocks-against-single-rows). **Upgrade libraries and engines together.** New libraries need an engine from the same revision. New engines still accept `stateright/1` clients, and saved evidence keeps its format.
 - Update the engine to the current [Stateright-TL](https://github.com/ANRGUSC/stateright-tl/tree/745fecb263f17a43e65a6902ce5256d5dda312f0). CTL* queries in all six languages now accept weak and strong fairness, which restricts every path quantifier. A violated universal claim may then include a fair path. Queries without fairness are unchanged.
 - Speed up liveness checking in the TLA+ frontend, about twofold on two tlabench models, and build it with full optimization.

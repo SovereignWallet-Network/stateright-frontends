@@ -166,7 +166,12 @@ public static class Property
         Formula<TState> formula,
         params Fairness<TState>[] fair) => new("ltl", name, formula, fair);
 
-    /// <summary>Check a CTL* state formula at every initial state.</summary>
-    public static Property<TState> CtlStar<TState>(string name, Formula<TState> formula) =>
-        new("ctlstar", name, formula, []);
+    /// <summary>
+    /// Check a CTL* state formula at every initial state. Every path quantifier ranges over the paths
+    /// that satisfy all the fairness assumptions.
+    /// </summary>
+    public static Property<TState> CtlStar<TState>(
+        string name,
+        Formula<TState> formula,
+        params Fairness<TState>[] fair) => new("ctlstar", name, formula, fair);
 }

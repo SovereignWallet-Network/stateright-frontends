@@ -128,6 +128,16 @@ void BranchingAndInitialStates()
                 "the failing initial state");
     }
     var wait = Step<int>("wait", (_, action, _) => action == "wait");
+    var certain = done.Eventually().ForAll();
+    var fair = model.Check(
+        CtlStar("unfair", certain),
+        CtlStar("fair", certain, Weak(Step<int>("ack", (_, action, _) => action == "ack"))),
+        CtlStar("irrelevant", certain, Weak(wait))).Results;
+    Expect(
+        fair.Select(r => r.Verdict).SequenceEqual([Verdict.Violated, Verdict.Verified, Verdict.Violated]),
+        "fairness restricts the path quantifier");
+    Expect(fair[0].Trace is { Prefix.Count: 0, Cycle.Count: 0 }, "no path without fairness");
+    Expect(fair[2].Trace is { Start: 0, Cycle.Count: > 0 }, "a fair path refutes the claim");
     Throws<ArgumentException>(() => CtlStar("unbound", recovery & done.Eventually()), "unbound path");
     Throws<ArgumentException>(() => CtlStar("step", wait.Next().Exists()), "step atom in CTL*");
     Throws<ArgumentException>(() => Ltl("quantified", recovery), "quantifier in LTL");
@@ -184,41 +194,138 @@ void FailuresAreNotDeadEnds()
     Throws<OperationCanceledException>(() => model.Check(new Options(), [ok], cancelled.Token), "cancellation");
 }
 
+// A block may reach past the state where the search stops. A failure there counts only if the search
+// gets to its row, and the callback is not asked twice.
+void FailuresWaitForTheirRow()
+{
+    var ok = Invariant<int>("ok", _ => true);
+    var batch = Environment.GetEnvironmentVariable("SR_BATCH");
+    try
+    {
+        foreach (var size in new[] { "1", "2", "3", "4096" })
+        {
+            Environment.SetEnvironmentVariable("SR_BATCH", size);
+            var endless = new Model<int>(
+                [0],
+                s => s == 6 ? throw new DivideByZeroException() : [($"go {s}", s + 1), ("stay", s)]);
+            // An unpaired surrogate has no UTF-8 form, so this name fails like a callback.
+            var unnamed = new Model<int>(
+                [0],
+                s => s < 8 ? [(s == 6 ? "\ud800" : $"go {s}", s + 1), ("stay", s)] : []);
+            foreach (var backend in new[] { Backend.TL, Backend.Upstream })
+            {
+                foreach (var limits in new Limits[] { new() { States = 5 }, new() { Depth = 5 }, new() { Edges = 11 } })
+                    foreach (var model in new[] { endless, unnamed })
+                        Expect(
+                            model.Check(new Options { Backend = backend, Limits = limits }, ok)
+                                .Results[0].Verdict == Verdict.Inconclusive,
+                            $"failure beyond a limit, blocks of {size}");
+                Throws<DivideByZeroException>(
+                    () => endless.Check(new Options { Backend = backend }, ok),
+                    $"failure within the search, blocks of {size}");
+                Throws<ArgumentException>(
+                    () => unnamed.Check(new Options { Backend = backend }, ok),
+                    $"invalid name within the search, blocks of {size}");
+
+                var attempts = 0;
+                var error = new IOException("once");
+                var flaky = new Model<int>([0], s =>
+                {
+                    if (s == 2 && ++attempts == 1) throw error;
+                    return s < 4 ? [("step", s + 1)] : [];
+                });
+                try
+                {
+                    flaky.Check(new Options { Backend = backend }, ok);
+                    throw new InvalidOperationException("retried a failed callback");
+                }
+                catch (IOException e)
+                {
+                    Expect(ReferenceEquals(e, error) && attempts == 1, "the original exception of the only attempt");
+                }
+                Expect(
+                    flaky.Check(new Options { Backend = backend }, ok).Results[0].Verdict == Verdict.Verified,
+                    "a failure does not outlive its check");
+            }
+        }
+    }
+    finally
+    {
+        Environment.SetEnvironmentVariable("SR_BATCH", batch);
+    }
+
+    // Nothing is written while a block is computed, so cancellation must be noticed between rows.
+    using var cancelled = new CancellationTokenSource();
+    var last = 0;
+    var chain = new Model<int>([0], s =>
+    {
+        last = Math.Max(last, s);
+        if (s == 50) cancelled.Cancel();
+        return s < 1000 ? [("step", s + 1)] : [];
+    });
+    Throws<OperationCanceledException>(() => chain.Check(new Options(), [ok], cancelled.Token), "cancelled block");
+    Expect(last == 50, "no row after the cancellation");
+}
+
+// Each row exceeds the size of a block, so every block ends after one row.
+void WideRows()
+{
+    const int Width = 140_000;
+    var model = new Model<int>(
+        [0],
+        s => s < 3 ? Enumerable.Range(0, Width).Select(i => new Transition<int>("go", s + 1)) : []);
+    foreach (var backend in new[] { Backend.TL, Backend.Upstream })
+        Expect(
+            model.Check(new Options { Backend = backend }, Invariant<int>("ok", _ => true)).Complete
+                == new Stats(4, 3 * Width + 1, 3),
+            $"{backend} counts every parallel edge");
+}
+
 // A scripted peer answers one request with one line. Every fault must surface as a CheckerException.
 void MalformedReports()
 {
     if (OperatingSystem.IsWindows()) return;
     const string Good =
-        """{"version":"stateright/1","backend":"stateright-tl","complete":{"states":1,"edges":1,"depth":0},"results":[{"verdict":"Verified"}]}""";
+        """{"version":"stateright/2","backend":"stateright-tl","complete":{"states":1,"edges":1,"depth":0},"results":[{"verdict":"Verified"}]}""";
     const string Stutter = """{"start":0,"prefix":[{"slot":-1,"action":"","to":0}],"cycle":[]}""";
     var model = new Model<int>([0], _ => [("tick", 0)]);
     var ok = Invariant<int>("ok", _ => true);
     var directory = Directory.CreateTempSubdirectory("stateright-checks");
     try
     {
-        Report<int> Run(string script)
+        Report<int> Run(string script, Property<int>? property = null)
         {
             var path = Path.Combine(directory.FullName, "peer.sh");
             File.WriteAllText(path, "#!/bin/sh\nIFS= read -r request\n" + script + "\n");
             if (!OperatingSystem.IsWindows())
                 File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            return model.Check(new Options { Engine = path }, ok);
+            return model.Check(new Options { Engine = path }, property ?? ok);
         }
         string Say(string reply) => $"printf '%s\\n' '{reply}'";
+        // A client that answers the request instead of refusing it goes on to accept the report. The peer
+        // stays until the answer arrives, so that writing it cannot fail.
+        string Ask(string request) =>
+            Say($$"""{"version":"stateright/2",{{request}}}""") + "\n" + Say(Good) + "\nhead -c 1 >/dev/null";
         string Result(string result) => Say(Good.Replace("""{"verdict":"Verified"}""", result));
 
         Expect(Run(Say(Good)).Results[0].Verdict == Verdict.Verified, "the unmodified peer is accepted");
+        Expect(
+            Run(Ask("\"expand\":0,\"count\":1")).Results[0].Verdict == Verdict.Verified,
+            "so is one that asks for the only row");
         (string Name, string Script)[] faults =
         [
             ("early exit", "exit 3"),
             ("late exit", Say(Good) + "\nexit 5"),
             ("not JSON", Say("stateright")),
             ("not an object", Say("[]")),
-            ("version", Say(Good.Replace("stateright/1", "stateright/2"))),
-            ("missing version", Say(Good.Replace("\"version\":\"stateright/1\",", ""))),
+            ("version", Say(Good.Replace("stateright/2", "stateright/1"))),
+            ("missing version", Say(Good.Replace("\"version\":\"stateright/2\",", ""))),
             ("backend", Say(Good.Replace("stateright-tl", "stateright"))),
-            ("unknown expansion", Say("""{"version":"stateright/1","expand":999}""")),
-            ("fractional expansion", Say("""{"version":"stateright/1","expand":0.5}""")),
+            ("unknown expansion", Ask("\"expand\":999,\"count\":1")),
+            ("negative expansion", Ask("\"expand\":-1,\"count\":1")),
+            ("fractional expansion", Ask("\"expand\":0.5,\"count\":1")),
+            ("empty expansion", Ask("\"expand\":0,\"count\":0")),
+            ("expansion without a count", Ask("\"expand\":0")),
             ("state count", Say(Good.Replace("\"states\":1", "\"states\":77"))),
             ("typed statistics", Say(Good.Replace("\"edges\":1", "\"edges\":\"1\""))),
             ("depth", Say(Good.Replace("\"depth\":0", "\"depth\":1"))),
@@ -239,6 +346,21 @@ void MalformedReports()
                 """{"verdict":"Violated","trace":{"start":0,"prefix":[{"slot":0,"action":"tock","to":0}],"cycle":[]}}""")),
         ];
         foreach (var (name, script) in faults) Throws<CheckerException>(() => Run(script), name);
+
+        // Only a CTL* violation under fairness may come with a path, and that path must repeat.
+        var never = Atom<int>("never", _ => false).Eventually().ForAll();
+        var plain = CtlStar("plain", never);
+        var fair = CtlStar("fair", never, Weak(Step<int>("tick", (_, _, _) => true)));
+        const string Tick = """{"slot":0,"action":"tick","to":0}""";
+        string Violated(string prefix, string cycle) => Result(
+            $$$"""{"verdict":"Violated","trace":{"start":0,"prefix":[{{{prefix}}}],"cycle":[{{{cycle}}}]}}""");
+        foreach (var property in new[] { plain, fair })
+        {
+            Expect(Run(Violated("", ""), property).Results[0].Verdict == Verdict.Violated, "a failing initial state");
+            Throws<CheckerException>(() => Run(Violated(Tick, ""), property), "CTL* path that ends");
+        }
+        Throws<CheckerException>(() => Run(Violated("", Tick), plain), "CTL* path without fairness");
+        Expect(Run(Violated(Tick, Tick), fair).Results[0].Trace is { Cycle.Count: 1 }, "a fair path");
     }
     finally
     {
@@ -254,6 +376,8 @@ try
     BranchingAndInitialStates();
     Bounds();
     FailuresAreNotDeadEnds();
+    FailuresWaitForTheirRow();
+    WideRows();
     MalformedReports();
     Console.WriteLine($"{passed} C# checks passed");
     return 0;

@@ -1,6 +1,6 @@
 # C# and .NET
 
-Install a [checker](../README.md#start-with-one-library) and a .NET SDK. The library implements [stateright/1](../PROTOCOL.md) with `System.Diagnostics.Process` and `System.Text.Json`. It has no NuGet dependencies. The projects target the framework bundled with the installed SDK, so a build restores nothing. The sources stay within C# 12 for the .NET 8 SDK and later.
+Install a [checker](../README.md#start-with-one-library) and a .NET SDK. The library implements [stateright/2](../PROTOCOL.md#blocks-of-rows) with `System.Diagnostics.Process` and `System.Text.Json`. It has no NuGet dependencies. The projects target the framework bundled with the installed SDK, so a build restores nothing. The sources stay within C# 12 for the .NET 8 SDK and later.
 
 ```sh
 dotnet build csharp/Channel -c Release --artifacts-path bin/csharp
@@ -50,7 +50,7 @@ dotnet build csharp/Checks -c Release --artifacts-path bin/csharp
 dotnet bin/csharp/bin/Checks/release/Checks.dll
 ```
 
-The [checks](Checks/Program.cs) need all three executables on PATH. They cover equal labels, keys, several initial states, isolated fairness, bounds, callback failures, replay rejection and a scripted peer that sends malformed reports.
+The [checks](Checks/Program.cs) need all three executables on PATH. They cover equal labels, keys, several initial states, isolated fairness, bounds, callback failures at several block sizes, cancellation, replay rejection and a scripted peer that sends malformed reports.
 
 ## Compare the engines
 
@@ -67,4 +67,8 @@ var result = model.Check(
     CtlStar("E GF done", done.Eventually().Always().Exists()));
 ```
 
-The results are `Verified`, `Violated` and `Verified`. Each `Exists()` or `ForAll()` binds the whole path formula to its left. Use only state atoms and omit fairness for CTL*. A violation identifies a failing initial state in `Trace.Start` with an empty prefix and cycle. Use `AlwaysReachable` for a direct AG EF check on both engines. General `CtlStar` queries return `Inconclusive` on the upstream and comparison backends.
+The results are `Verified`, `Violated` and `Verified`. Each `Exists()` or `ForAll()` binds the whole path formula to its left. Use only state atoms in the formula. A violation identifies a failing initial state in `Trace.Start` with an empty prefix and cycle.
+
+Pass `Weak(step)` or `Strong(step)` after the formula to restrict every path quantifier to fair paths. A violated universal claim may then include a path with a repeating cycle. Fairness on CTL* needs an engine from this source revision. v0.5.0 rejects it.
+
+Use `AlwaysReachable` for a direct AG EF check on both engines. General `CtlStar` queries return `Inconclusive` on the upstream and comparison backends.

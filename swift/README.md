@@ -1,6 +1,6 @@
 # Swift 5.9+
 
-Install a [checker](../README.md#start-with-one-library). The `Stateright` library implements [stateright/1](../PROTOCOL.md) with Foundation only and has no other dependencies. It runs on macOS 10.15.4+ and Linux. The [lab example](Examples/Lab/main.swift) alone links the system zlib, so building every target on Linux needs the zlib headers.
+Install a [checker](../README.md#start-with-one-library). The `Stateright` library implements [stateright/2](../PROTOCOL.md#blocks-of-rows) with Foundation only and has no other dependencies. It runs on macOS 10.15.4+ and Linux. The [lab example](Examples/Lab/main.swift) alone links the system zlib, so building every target on Linux needs the zlib headers.
 
 **It cannot run on an iOS device.** The library starts the checker as a child process, and iOS, iPadOS, tvOS, watchOS and visionOS do not let an app start one. The package stops the build for those platforms with an error. Check the model on a Mac or a Linux host, and share the state type and transition function with the app.
 
@@ -62,4 +62,8 @@ let result = try model.check([
 ])
 ```
 
-The results are `verified`, `violated` and `verified`. Each `exists()` or `forAll()` binds the whole path formula to its left. Use only state atoms and omit fairness for CTL*. A violation identifies a failing initial state in `trace.start` with an empty prefix and cycle. Use `.alwaysReachable` for a direct AG EF check on both engines. General `.ctlStar` queries are inconclusive on the upstream and comparison backends.
+The results are `verified`, `violated` and `verified`. Each `exists()` or `forAll()` binds the whole path formula to its left. Use only state atoms in the formula. A violation identifies a failing initial state in `trace.start` with an empty prefix and cycle.
+
+Pass `.weak(step)` or `.strong(step)` after the formula to restrict every path quantifier to fair paths. A violated universal claim may then include a path with a repeating cycle. Fairness on CTL* needs an engine from this source revision. v0.5.0 rejects it.
+
+Use `.alwaysReachable` for a direct AG EF check on both engines. General `.ctlStar` queries are inconclusive on the upstream and comparison backends.

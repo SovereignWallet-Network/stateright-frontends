@@ -135,9 +135,12 @@ class PropertyBatch<S : Any> internal constructor() {
         properties += Stateright.ltl(name, formula, *fair)
     }
 
-    /** Check a CTL* state formula at every initial state. */
-    fun ctlStar(name: String, formula: Formula<S>) {
-        properties += Stateright.ctlStar(name, formula)
+    /**
+     * Check a CTL* state formula at every initial state. Every path quantifier ranges over the paths
+     * that satisfy all the fairness assumptions.
+     */
+    fun ctlStar(name: String, formula: Formula<S>, vararg fair: Fairness<S>) {
+        properties += Stateright.ctlStar(name, formula, *fair)
     }
 
     /** Add a property that was built elsewhere. */

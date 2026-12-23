@@ -137,6 +137,19 @@ private fun branchingAndInitialStates() {
         }
     }
     val wait = step<Int>("wait") { _, action, _ -> action == "wait" }
+    val certain = forAll(eventually(done))
+    val fair =
+        model.check {
+                ctlStar("unfair", certain)
+                ctlStar("fair", certain, weak(step("ack") { _, action, _ -> action == "ack" }))
+                ctlStar("irrelevant", certain, weak(wait))
+            }
+            .results
+    expect(fair.map { it.verdict } == listOf(Verdict.Violated, Verdict.Verified, Verdict.Violated)) {
+        "fairness restricts the path quantifier"
+    }
+    expect(fair[0].trace == Trace(0, emptyList(), emptyList())) { "no path without fairness" }
+    expect(fair[2].trace?.cycle?.isNotEmpty() == true) { "a fair path refutes the claim" }
     throws<IllegalArgumentException>("unbound path") { model.check { ctlStar("unbound", recovery and eventually(done)) } }
     throws<IllegalArgumentException>("step atom in CTL*") { model.check { ctlStar("step", exists(next(wait))) } }
     throws<IllegalArgumentException>("quantifier in LTL") { model.check { ltl("quantified", recovery) } }
@@ -194,6 +207,39 @@ private fun failuresAreNotDeadEnds() {
 }
 
 /**
+ * A block may reach past the state where the search stops. A failure there counts only if the search
+ * gets to its row, and the callback is not asked twice. Kotlin callbacks can throw checked exceptions.
+ */
+private fun failuresWaitForTheirRow() {
+    for (error in listOf(ArithmeticException("late"), IOException("late"), AssertionError("late"))) {
+        for (backend in listOf(Backend.TL, Backend.UPSTREAM)) {
+            val endless =
+                Model(listOf(0)) { state ->
+                    if (state == 6) throw error
+                    listOf("go $state" to state + 1, "stay" to state)
+                }
+            for (limit in listOf(Limits(states = 5), Limits(edges = 11), Limits(depth = 5))) {
+                val report = endless.check(backend, limits = limit) { invariant("ok") { true } }
+                expect(report.results[0].verdict == Verdict.Inconclusive) { "$error beyond a limit" }
+            }
+            var attempts = 0
+            val flaky =
+                Model(listOf(0)) { state ->
+                    if (state == 2 && ++attempts == 1) throw error
+                    if (state < 4) listOf("step" to state + 1) else emptyList()
+                }
+            for (model in listOf(endless, flaky)) {
+                val thrown = runCatching { model.check(backend) { invariant("ok") { true } } }.exceptionOrNull()
+                expect(thrown === error) { "the original $error, not $thrown" }
+            }
+            expect(attempts == 1) { "a failed callback is not retried" }
+            val again = flaky.check(backend) { invariant("ok") { true } }
+            expect(again.results[0].verdict == Verdict.Verified) { "a failure does not outlive its check" }
+        }
+    }
+}
+
+/**
  * A scripted peer answers one request with one line. The Java client rejects every fault, most with
  * IOException and some with an unchecked exception, so only rejection itself is asserted.
  */
@@ -213,10 +259,15 @@ private fun malformedReports() {
             return model.check(engine = peer.toString()) { invariant("ok") { true } }
         }
         fun say(reply: String) = "printf '%s\\n' '$reply'"
+        // A client that answers the request instead of refusing it goes on to accept the report. The peer
+        // stays until the answer arrives, so that writing it cannot fail.
+        fun ask(request: String) =
+            say("""{"version":"stateright/2",$request}""") + "\n" + say(good) + "\nhead -c 1 >/dev/null"
         fun change(old: String, new: String) = say(good.replace(old, new))
         fun result(answer: String) = change("""{"verdict":"Verified"}""", answer)
 
         expect(run(say(good)).results[0].verdict == Verdict.Verified) { "the unmodified peer is accepted" }
+        expect(run(ask(""""expand":0,"count":1""")).results[0].verdict == Verdict.Verified) { "so is one that asks for a row" }
         val faults =
             listOf(
                 "early exit" to "exit 3",
@@ -227,8 +278,8 @@ private fun malformedReports() {
                 "version" to change("stateright/2", "stateright/1"),
                 "missing version" to change(""""version":"stateright/2",""", ""),
                 "backend" to change("stateright-tl", "stateright"),
-                "unknown expansion" to say("""{"version":"stateright/2","expand":999,"count":1}"""),
-                "empty expansion" to say("""{"version":"stateright/2","expand":0,"count":0}"""),
+                "unknown expansion" to ask(""""expand":999,"count":1"""),
+                "empty expansion" to ask(""""expand":0,"count":0"""),
                 "state count" to change(""""states":1""", """"states":77"""),
                 "depth" to change(""""depth":0""", """"depth":1"""),
                 "result count" to change("""{"verdict":"Verified"}""", ""),
@@ -260,6 +311,7 @@ fun main() {
     branchingAndInitialStates()
     limits()
     failuresAreNotDeadEnds()
+    failuresWaitForTheirRow()
     malformedReports()
     println("$passed Kotlin checks passed")
 }
