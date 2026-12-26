@@ -330,6 +330,10 @@ final class StaterightTests: XCTestCase {
         ]
         for (name, script) in faults { assertCheckerError(try run(script), name) }
 
+        // The request comes late, so the client stops this peer while its child waits for input.
+        let late = say(#"{"version":"stateright/2","expand":999,"count":1}"#)
+        assertCheckerError(try run("{ sleep 0.2; \(late); } &\nhead -c 1 >/dev/null"), "child that waits for input")
+
         // Only a CTL* violation under fairness may come with a path, and that path must repeat.
         let never = Formula<Int>.atom("never") { _ in false }.eventually().forAll()
         let plain = Property.ctlStar("plain", never)

@@ -184,6 +184,17 @@ The channel example gains less, because replaying its long traces takes most of 
 
 The same checks as after the merge ran again on the Mac and passed. The same steps were not run.
 
+### On Linux, `3bcdf92`
+
+`ci.yml` ran on the fork at `3bcdf92` and did not pass ([run](https://github.com/SovereignWallet-Network/stateright-frontends/actions/runs/51519916792)). The Swift tests hung and the job reached its limit of 30 minutes. `make check` had passed, as had the CTL* and history checks, the unit checks of the six original clients and the 206 C# checks. The Kotlin checks, `make conformance`, the sanitizers and every later step did not run.
+
+- **Cause.** The Swift client killed the checker, waited for it, and only then closed its input. Foundation on Linux reports an exit only once every process that inherited its status socket has ended. A checker that is a shell script leaves its child behind, and a child that reads input waits for the client. The scripted peer that waits with `head` was the first such checker in the tests. It hangs only if `head` has started before the client stops the script.
+- **Effect.** The client has had this order since its first version. It concerns a wrapper script around a checker, on Linux, when a check stops early. The three checkers themselves do not hang: 40 checks with a failing callback took the same time with either order for each of them.
+- **Fix.** The client closes its channels before it waits. A new case sends its request late, so the child is always running.
+- **Checked** in a `swift:6.4.3-noble` container for arm64 on the Mac, with checkers built from this tree. The old client hangs in the new case and leaves the process list of the CI run. The fixed client passes it, 200 stops of the original peer, and all 9 test cases. On the Mac the 9 test cases and `make conformance` pass too.
+
+`ci.yml` has not run on the fix.
+
 ## What was not run
 
 | Item | Reason |

@@ -189,12 +189,13 @@ private final class Engine {
     }
 
     func stop() {
-        if process.isRunning {
-            kill(process.processIdentifier, SIGKILL)
-            process.waitUntilExit()
-        }
+        let running = process.isRunning
+        if running { kill(process.processIdentifier, SIGKILL) }
+        // Close the channels before waiting. On Linux, Foundation reports an exit only after the children
+        // of the checker have ended as well, and a child may be waiting for more input.
         try? input.close()
         try? output.close()
+        if running { process.waitUntilExit() }
     }
 }
 
